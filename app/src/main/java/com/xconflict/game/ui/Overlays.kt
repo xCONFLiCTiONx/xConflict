@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -611,7 +612,13 @@ private fun StationOverlay(state: GameState, engine: GameEngine) {
                     2 -> "Fortizar Citadel (Class II Armored Freeport)"
                     else -> "Astrahus Sanctuary (Class I Safe Anchorage)"
                 }
-                Column(modifier = Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     TacticalGlassSurface(cornerRadius = 11.dp, accentColor = XColors.Green, showCornerTicks = true) {
                         Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Text(sys.stationName ?: "${sys.name} Citadel", color = XColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
@@ -893,58 +900,67 @@ private fun StarMapOverlay(state: GameState, engine: GameEngine) {
                 modifier = Modifier.weight(1f).fillMaxHeight()
             ) {
                 Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                    modifier = Modifier.fillMaxSize().padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(selectedSys.name, color = XColors.TextPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold)
-                    Text(
-                        "${selectedSys.region} • ${formatSec(selectedSys.security)} ${selectedSys.securityBand.label}",
-                        color = Color(selectedSys.securityBand.colorHex),
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        style = TnumStyle
-                    )
-
-                    val threatLabel = when {
-                        selectedSys.security >= 0.5 -> "CONCORD Patrolled • Safe Stargate Travel"
-                        selectedSys.security >= 0.1 -> "Low-Sec • Pirate Gatecamp & Scrambler Risk"
-                        else -> "Null-Sec • Interdiction Bubbles & Heavy Gatecamps!"
-                    }
-                    Surface(
-                        color = Color(selectedSys.securityBand.colorHex).copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(7.dp),
-                        border = BorderStroke(1.dp, Color(selectedSys.securityBand.colorHex).copy(alpha = 0.5f))
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
+                        Text(selectedSys.name, color = XColors.TextPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold)
                         Text(
-                            text = threatLabel,
+                            "${selectedSys.region} • ${formatSec(selectedSys.security)} ${selectedSys.securityBand.label}",
                             color = Color(selectedSys.securityBand.colorHex),
-                            fontSize = 9.2.sp,
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                            style = TnumStyle
                         )
+
+                        val threatLabel = when {
+                            selectedSys.security >= 0.5 -> "CONCORD Patrolled • Safe Stargate Travel"
+                            selectedSys.security >= 0.1 -> "Low-Sec • Pirate Gatecamp & Scrambler Risk"
+                            else -> "Null-Sec • Interdiction Bubbles & Heavy Gatecamps!"
+                        }
+                        Surface(
+                            color = Color(selectedSys.securityBand.colorHex).copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(7.dp),
+                            border = BorderStroke(1.dp, Color(selectedSys.securityBand.colorHex).copy(alpha = 0.5f))
+                        ) {
+                            Text(
+                                text = threatLabel,
+                                color = Color(selectedSys.securityBand.colorHex),
+                                fontSize = 9.2.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                            )
+                        }
+
+                        HorizontalDivider(color = XColors.BorderDark)
+                        Text("Citadel: ${selectedSys.stationName ?: "${selectedSys.name} Sanctuary"}", color = XColors.Green, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text("Belts: ${selectedSys.beltCount} • Ores: ${selectedSys.availableOres().joinToString { it.displayName }}", color = XColors.TextMuted, fontSize = 9.5.sp)
+                        Text("Moons: ${if (selectedSys.moons.isEmpty()) "None" else selectedSys.moons.joinToString { "${it.name} (${it.oreType.displayName})" }}", color = XColors.OrangeBright, fontSize = 9.5.sp)
+                        if (selectedSys.isConquerable) {
+                            val owned = state.conqueredSystems.containsKey(selectedSys.id)
+                            Text(
+                                if (owned) "Sovereignty: OWNED BY YOU" else "Sovereignty: Unclaimed Null-Sec",
+                                color = if (owned) XColors.Orange else XColors.Purple,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
 
                     HorizontalDivider(color = XColors.BorderDark)
-                    Text("Citadel: ${selectedSys.stationName ?: "${selectedSys.name} Sanctuary"}", color = XColors.Green, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    Text("Belts: ${selectedSys.beltCount} • Ores: ${selectedSys.availableOres().joinToString { it.displayName }}", color = XColors.TextMuted, fontSize = 9.5.sp)
-                    Text("Moons: ${if (selectedSys.moons.isEmpty()) "None" else selectedSys.moons.joinToString { "${it.name} (${it.oreType.displayName})" }}", color = XColors.OrangeBright, fontSize = 9.5.sp)
-                    if (selectedSys.isConquerable) {
-                        val owned = state.conqueredSystems.containsKey(selectedSys.id)
-                        Text(
-                            if (owned) "Sovereignty: OWNED BY YOU" else "Sovereignty: Unclaimed Null-Sec",
-                            color = if (owned) XColors.Orange else XColors.Purple,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
                     val route = GalaxyMap.findRoute(state.currentSystemId, selectedSys.id)
                     if (selectedSys.id != state.currentSystemId) {
                         Button(
                             onClick = { engine.jumpToSystem(selectedSys.id) },
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(containerColor = XColors.Orange, contentColor = XColors.BgDark),
-                            shape = RoundedCornerShape(8.dp)
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(vertical = 8.dp)
                         ) {
                             Text(
                                 text = if (route.size <= 1) "WARP TO STARGATE & JUMP" else "ENGAGE AUTOPILOT (${route.size} JUMPS)",
@@ -959,7 +975,8 @@ private fun StarMapOverlay(state: GameState, engine: GameEngine) {
                                     engine.setOverlay(ActiveOverlay.NONE)
                                 },
                                 modifier = Modifier.fillMaxWidth(),
-                                border = BorderStroke(1.dp, XColors.BorderHover)
+                                border = BorderStroke(1.dp, XColors.BorderHover),
+                                contentPadding = PaddingValues(vertical = 7.dp)
                             ) {
                                 Text("PLOT ROUTE ONLY", color = XColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             }
@@ -1449,7 +1466,12 @@ private fun SettingsOverlay(state: GameState, engine: GameEngine) {
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         OutlinedButton(
                             onClick = {
                                 saveSyncInputs()

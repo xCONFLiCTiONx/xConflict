@@ -38,9 +38,15 @@ class SpaceGLRenderer(
 
     private var width = 1
     private var height = 1
+    private var sceneW = 1
+    private var sceneH = 1
     private var currentFov = 52f
     private var startTimeNs = System.nanoTime()
     private var lastFrameNs = System.nanoTime()
+    private var lastCamInputNs = System.nanoTime()
+    private var prevTargetYaw = 0.72f
+    private var prevTargetPitch = 0.22f
+    private var prevTargetDist = 9.5f
 
     // Render-side ship pose smoothing to eliminate scheduler/VSync phase beat
     private var renderShipX = 0f
@@ -215,6 +221,9 @@ class SpaceGLRenderer(
 
     private fun initPostProcessFbos(w: Int, h: Int) {
         releasePostProcessFbos()
+        // 0.85x internal scene scale cuts mobile GPU pixel fill by ~28% while keeping crisp GL_LINEAR output
+        sceneW = (w * 0.85f).roundToInt().coerceAtLeast(1)
+        sceneH = (h * 0.85f).roundToInt().coerceAtLeast(1)
         bloomW = (w / 4).coerceAtLeast(1)
         bloomH = (h / 4).coerceAtLeast(1)
 
@@ -236,11 +245,11 @@ class SpaceGLRenderer(
             for (depthFmt in depthFormats) {
                 GLES30.glGenFramebuffers(1, fboIds, 0)
                 val fbo = fboIds[0]
-                val tex = createColorTexture(w, h, colFmt, colType)
+                val tex = createColorTexture(sceneW, sceneH, colFmt, colType)
                 GLES30.glGenRenderbuffers(1, rbIds, 0)
                 val rb = rbIds[0]
                 GLES30.glBindRenderbuffer(GLES30.GL_RENDERBUFFER, rb)
-                GLES30.glRenderbufferStorage(GLES30.GL_RENDERBUFFER, depthFmt, w, h)
+                GLES30.glRenderbufferStorage(GLES30.GL_RENDERBUFFER, depthFmt, sceneW, sceneH)
 
                 GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo)
                 GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, tex, 0)
@@ -302,9 +311,24 @@ class SpaceGLRenderer(
     override fun onDrawFrame(gl: GL10?) {
         val state = stateProvider()
 
+        val nowCamCheckNs = System.nanoTime()
+        if (abs(targetYaw - prevTargetYaw) > 0.001f || abs(targetPitch - prevTargetPitch) > 0.001f || abs(targetDist - prevTargetDist) > 0.01f) {
+            lastCamInputNs = nowCamCheckNs
+            prevTargetYaw = targetYaw
+            prevTargetPitch = targetPitch
+            prevTargetDist = targetDist
+        }
+        val camIdle = (nowCamCheckNs - lastCamInputNs) > 2_000_000_000L
+        val sceneQuiet = state.flightMode == FlightMode.IDLE &&
+            state.beams.isEmpty() &&
+            state.explosions.isEmpty() &&
+            state.scanWaveProgress < 0f &&
+            camIdle
+
         val effectiveFps = when {
-            state.settings.batterySaver && state.flightMode == FlightMode.DOCKED -> 18
-            state.settings.batterySaver && state.activeOverlay != ActiveOverlay.NONE -> 20
+            state.settings.batterySaver && state.flightMode == FlightMode.DOCKED -> 15
+            state.settings.batterySaver && state.activeOverlay != ActiveOverlay.NONE -> 15
+            state.settings.batterySaver && sceneQuiet -> min(state.settings.targetFps, 30)
             else -> state.settings.targetFps.coerceIn(24, 60)
         }
         if (effectiveFps < 55) {
@@ -356,10 +380,11 @@ class SpaceGLRenderer(
 
         if (usePost) {
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, sceneFbo)
+            GLES30.glViewport(0, 0, sceneW, sceneH)
         } else {
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            GLES30.glViewport(0, 0, width, height)
         }
-        GLES30.glViewport(0, 0, width, height)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
         val sys = state.currentSystem
@@ -882,7 +907,7 @@ class SpaceGLRenderer(
 
         // 7. HDR Bloom + ACES Filmic Composite Post-Process
         if (usePost) {
-            runPostProcess()
+            runPostProcess(singleBlurPass = state.settings.batterySaver)
         }
 
         // Restore default blending & depth state
@@ -892,7 +917,7 @@ class SpaceGLRenderer(
         GLES30.glDepthMask(true)
     }
 
-    private fun runPostProcess() {
+    private fun runPostProcess(singleBlurPass: Boolean) {
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_BLEND)
 
@@ -905,15 +930,16 @@ class SpaceGLRenderer(
         GLES30.glUniform1i(GLES30.glGetUniformLocation(bloomExtractProgram, "uTex"), 0)
         drawFullscreenQuad(bloomExtractProgram)
 
-        // Pass 2 & 3: Separable Gaussian Blur (2 ping-pong iterations for rich wide halo)
+        // Pass 2: Separable Gaussian Blur (1 wide pass in battery saver, 2 passes in full mode)
         GLES30.glUseProgram(blurProgram)
         GLES30.glUniform1i(GLES30.glGetUniformLocation(blurProgram, "uTex"), 0)
         val dirLoc = GLES30.glGetUniformLocation(blurProgram, "uDir")
         val tx = 1f / bloomW.toFloat()
         val ty = 1f / bloomH.toFloat()
 
-        for (pass in 0..1) {
-            val stepScale = if (pass == 0) 1.0f else 1.85f
+        val passCount = if (singleBlurPass) 1 else 2
+        for (pass in 0 until passCount) {
+            val stepScale = if (singleBlurPass) 1.45f else if (pass == 0) 1.0f else 1.85f
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFboB)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTexA)
             GLES30.glUniform2f(dirLoc, tx * stepScale, 0f)
@@ -1311,15 +1337,19 @@ class SpaceGLRenderer(
                 return mix(nxy0, nxy1, f.z);
             }
 
-            float fbm(vec3 p) {
+            float fbm3(vec3 p) {
                 float v = 0.0;
-                float a = 0.52;
-                for (int i = 0; i < 4; i++) {
+                float a = 0.54;
+                for (int i = 0; i < 3; i++) {
                     v += a * noise3(p);
                     p = p * 2.05 + vec3(1.7, 9.2, 4.3);
                     a *= 0.48;
                 }
                 return v;
+            }
+
+            float fbm2(vec3 p) {
+                return 0.62 * noise3(p) + 0.38 * noise3(p * 2.13 + vec3(3.1, 7.4, 2.2));
             }
 
             vec3 starLayer(vec3 rd, float scale, float density, float coreRadius, float flareStrength) {
@@ -1360,11 +1390,10 @@ class SpaceGLRenderer(
             void main() {
                 vec3 rd = normalize(uCamFwd + vNdc.x * uAspect * uTanHalfFov * uCamRight + vNdc.y * uTanHalfFov * uCamUp);
 
-                // Deep obsidian-navy cosmos + tilted Milky Way + domain-warped FBM nebula & dark dust rifts
+                // Deep obsidian-navy cosmos + tilted Milky Way + lightweight 5-tap FBM nebula & dark dust rifts
                 float band = exp(-pow((rd.y * 0.78 - rd.x * 0.48 + rd.z * 0.22) * 3.1, 2.0));
-                vec3 warpVec = vec3(fbm(rd * 2.1), fbm(rd * 2.1 + vec3(5.2, 1.3, 2.8)), fbm(rd * 2.1 + vec3(1.9, 6.4, 3.1)));
-                float n1 = fbm(rd * 2.4 + warpVec * 0.85 + vec3(0.0, uTime * 0.0025, 0.0));
-                float n2 = fbm(rd * 5.0 - warpVec * 0.65 - vec3(1.4, 2.1, uTime * 0.004));
+                float n1 = fbm3(rd * 2.5 + vec3(0.0, uTime * 0.0025, 0.0));
+                float n2 = fbm2(rd * 5.1 + vec3(n1 * 0.85, -2.1, -uTime * 0.004));
                 float dustRift = smoothstep(0.47, 0.76, n2);
 
                 vec3 col = vec3(0.005, 0.008, 0.015);

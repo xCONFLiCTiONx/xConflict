@@ -718,13 +718,6 @@ object MeshFactory {
                     indOrange.first, indOrange.second, indOrange.third, sharpness = 0.78f
                 )
                 for (side in listOf(-1f, 1f)) {
-                    mb.addSmoothAeroHull(
-                        listOf(
-                            AeroStation(-0.08f, 0.11f, 0.09f, 0.09f, -0.02f).let { it },
-                            AeroStation(1.24f, 0.075f, 0.065f, 0.065f, -0.02f)
-                        ),
-                        indGold.first, indGold.second, indGold.third, segs = 14, sharpness = 0.85f
-                    ).let {}
                     mb.addCylinderZ(side * 0.45f, -0.02f, -0.05f, 1.24f, 0.11f, 0.08f, 14, indGold.first, indGold.second, indGold.third)
                     mb.addSmoothCanopy(side * 0.45f, -0.02f, 1.26f, 0.075f, 0.075f, 0.05f, cyan.first, cyan.second, cyan.third, 1.6f)
                 }

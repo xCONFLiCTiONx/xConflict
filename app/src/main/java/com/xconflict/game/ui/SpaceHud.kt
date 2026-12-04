@@ -44,6 +44,8 @@ import com.xconflict.game.engine.formatSec
 import com.xconflict.game.model.*
 import com.xconflict.game.render.ProjectedEntity
 import com.xconflict.game.render.SpaceGLRenderer
+import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -591,111 +593,120 @@ fun SpaceHud(
                 }
             }
 
-            // === BOTTOM-LEFT: CARGO, CAM/HUD ZOOM & LIVE EVENT LOG ===
-            Column(
+            // === BOTTOM BAR: LEFT LOG/CARGO + CENTER SHIP CONSOLE + RIGHT MODULE RACK (HUGGING SHIP CONSOLE) ===
+            Row(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .widthIn(max = 222.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val cargoPct = (state.oreHoldUsedM3() / state.oreHoldCapacityM3().coerceAtLeast(1.0) * 100).toInt()
-                    HudIconPillButton(
-                        icon = Icons.Rounded.Inventory2,
-                        text = "CARGO $cargoPct%",
-                        bg = XColors.CardGlass,
-                        fg = if (cargoPct >= 90) XColors.Red else XColors.OrangeBright,
-                        border = if (cargoPct >= 90) XColors.Red.copy(alpha = 0.8f) else XColors.BorderHover
-                    ) { engine.setOverlay(ActiveOverlay.CARGO) }
-                    HudPillButton("CAM", XColors.CardGlass, XColors.TextMuted, XColors.BorderDark) {
-                        onResetCamera()
-                    }
-                    HudPillButton("Z-", XColors.CardGlass, XColors.TextMuted, XColors.BorderDark) {
-                        engine.updateSettings { it.copy(hudScale = (it.hudScale - 0.1f).coerceIn(0.75f, 1.75f)) }
-                    }
-                    HudPillButton("Z+", XColors.CardGlass, XColors.OrangeBright, XColors.BorderDark) {
-                        engine.updateSettings { it.copy(hudScale = (it.hudScale + 0.1f).coerceIn(0.75f, 1.75f)) }
-                    }
-                }
-                TacticalGlassSurface(cornerRadius = 8.dp, topGlowAlpha = 0.25f) {
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.BottomStart
+                ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp),
-                        verticalArrangement = Arrangement.spacedBy(1.5.dp)
+                        modifier = Modifier.widthIn(max = 222.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        state.logs.take(2).forEach { entry ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            val cargoPct = (state.oreHoldUsedM3() / state.oreHoldCapacityM3().coerceAtLeast(1.0) * 100).toInt()
+                            HudIconPillButton(
+                                icon = Icons.Rounded.Inventory2,
+                                text = "CARGO $cargoPct%",
+                                bg = XColors.CardGlass,
+                                fg = if (cargoPct >= 90) XColors.Red else XColors.OrangeBright,
+                                border = if (cargoPct >= 90) XColors.Red.copy(alpha = 0.8f) else XColors.BorderHover
+                            ) { engine.setOverlay(ActiveOverlay.CARGO) }
+                            HudPillButton("CAM", XColors.CardGlass, XColors.TextMuted, XColors.BorderDark) {
+                                onResetCamera()
+                            }
+                            HudPillButton("Z-", XColors.CardGlass, XColors.TextMuted, XColors.BorderDark) {
+                                engine.updateSettings { it.copy(hudScale = (it.hudScale - 0.1f).coerceIn(0.75f, 1.75f)) }
+                            }
+                            HudPillButton("Z+", XColors.CardGlass, XColors.OrangeBright, XColors.BorderDark) {
+                                engine.updateSettings { it.copy(hudScale = (it.hudScale + 0.1f).coerceIn(0.75f, 1.75f)) }
+                            }
+                        }
+                        TacticalGlassSurface(cornerRadius = 8.dp, topGlowAlpha = 0.25f) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp),
+                                verticalArrangement = Arrangement.spacedBy(1.5.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(4.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(entry.colorHex))
-                                )
-                                Text(
-                                    text = entry.message,
-                                    color = Color(entry.colorHex),
-                                    fontSize = 7.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                state.logs.take(2).forEach { entry ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(4.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(entry.colorHex))
+                                        )
+                                        Text(
+                                            text = entry.message,
+                                            color = Color(entry.colorHex),
+                                            fontSize = 7.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            // === BOTTOM-CENTER: SCULPTED RADIAL SHIP CONSOLE ===
-            ShipStatusWheel(
-                state = state,
-                modifier = Modifier.align(Alignment.BottomCenter),
-                onStop = { engine.setFlightMode(FlightMode.IDLE) }
-            )
+                // Center: Sculpted Radial Ship Console
+                ShipStatusWheel(
+                    state = state,
+                    onStop = { engine.setFlightMode(FlightMode.IDLE) }
+                )
 
-            // === BOTTOM-RIGHT: LUMINOUS HOLOGRAPHIC MODULE RACK ===
-            LazyRow(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .widthIn(max = 264.dp)
-                    .padding(bottom = 1.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.Bottom
-            ) {
-                if (state.activeShip.droneBandwidth > 0) {
-                    item(key = "drn") {
+                // Right: Luminous Holographic Module Rack starting immediately beside Ship Console
+                LazyRow(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(bottom = 1.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.Start),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    if (state.activeShip.droneBandwidth > 0) {
+                        item(key = "drn") {
+                            ModuleButton(
+                                icon = Icons.Rounded.FlightTakeoff,
+                                label = "DRN",
+                                active = state.dronesDeployed,
+                                progress = if (state.dronesDeployed) 1f else 0f,
+                                accent = XColors.Cyan,
+                                onClick = { engine.toggleDrones() }
+                            )
+                        }
+                    }
+                    items(state.modules.filter { (GameCatalog.moduleById[it.moduleId]?.cycleSeconds ?: 0f) > 0f }, key = { it.slotIndex }) { mod ->
+                        val def = GameCatalog.moduleById[mod.moduleId] ?: return@items
+                        val (accent, icon) = when (def.category) {
+                            ModuleCategory.MINING_LASER, ModuleCategory.STRIP_MINER -> XColors.Orange to Icons.Rounded.Bolt
+                            ModuleCategory.TURRET -> XColors.Red to Icons.Rounded.GpsFixed
+                            ModuleCategory.MISSILE -> XColors.Red to Icons.Rounded.RocketLaunch
+                            ModuleCategory.SHIELD_BOOSTER -> XColors.Cyan to Icons.Rounded.Security
+                            ModuleCategory.ARMOR_REPAIRER -> XColors.OrangeBright to Icons.Rounded.Build
+                            ModuleCategory.AFTERBURNER, ModuleCategory.MICROWARPDRIVE -> XColors.Cyan to Icons.Rounded.Speed
+                            ModuleCategory.CAP_BATTERY -> XColors.Green to Icons.Rounded.BatteryChargingFull
+                            ModuleCategory.STASH_ANALYZER -> XColors.Purple to Icons.Rounded.Memory
+                            ModuleCategory.ENTOSIS_LINK -> XColors.Orange to Icons.Rounded.Flag
+                            else -> XColors.Purple to Icons.Rounded.Adjust
+                        }
                         ModuleButton(
-                            icon = Icons.Rounded.FlightTakeoff,
-                            label = "DRN",
-                            active = state.dronesDeployed,
-                            progress = if (state.dronesDeployed) 1f else 0f,
-                            accent = XColors.Cyan,
-                            onClick = { engine.toggleDrones() }
+                            icon = icon,
+                            label = def.shortName,
+                            active = mod.active,
+                            progress = mod.cycleProgress,
+                            accent = accent,
+                            onClick = { engine.toggleModule(mod.slotIndex) }
                         )
                     }
-                }
-                items(state.modules.filter { (GameCatalog.moduleById[it.moduleId]?.cycleSeconds ?: 0f) > 0f }, key = { it.slotIndex }) { mod ->
-                    val def = GameCatalog.moduleById[mod.moduleId] ?: return@items
-                    val (accent, icon) = when (def.category) {
-                        ModuleCategory.MINING_LASER, ModuleCategory.STRIP_MINER -> XColors.Orange to Icons.Rounded.Bolt
-                        ModuleCategory.TURRET -> XColors.Red to Icons.Rounded.GpsFixed
-                        ModuleCategory.MISSILE -> XColors.Red to Icons.Rounded.RocketLaunch
-                        ModuleCategory.SHIELD_BOOSTER -> XColors.Cyan to Icons.Rounded.Security
-                        ModuleCategory.ARMOR_REPAIRER -> XColors.OrangeBright to Icons.Rounded.Build
-                        ModuleCategory.AFTERBURNER, ModuleCategory.MICROWARPDRIVE -> XColors.Cyan to Icons.Rounded.Speed
-                        ModuleCategory.CAP_BATTERY -> XColors.Green to Icons.Rounded.BatteryChargingFull
-                        ModuleCategory.STASH_ANALYZER -> XColors.Purple to Icons.Rounded.Memory
-                        ModuleCategory.ENTOSIS_LINK -> XColors.Orange to Icons.Rounded.Flag
-                        else -> XColors.Purple to Icons.Rounded.Adjust
-                    }
-                    ModuleButton(
-                        icon = icon,
-                        label = def.shortName,
-                        active = mod.active,
-                        progress = mod.cycleProgress,
-                        accent = accent,
-                        onClick = { engine.toggleModule(mod.slotIndex) }
-                    )
                 }
             }
         }
@@ -710,8 +721,14 @@ private fun TacticalBracketsLayer(
     var projected by remember { mutableStateOf<List<ProjectedEntity>>(emptyList()) }
     LaunchedEffect(rendererProvider) {
         while (true) {
-            withFrameNanos {
-                projected = rendererProvider()?.projectedEntities ?: emptyList()
+            delay(33L) // ~30 Hz battery-friendly bracket refresh instead of 60-120 Hz VSync recomposition
+            val latest = rendererProvider()?.projectedEntities ?: emptyList()
+            val changed = latest.size != projected.size || latest.indices.any { i ->
+                val a = latest[i]; val b = projected[i]
+                a.id != b.id || a.inFront != b.inFront || abs(a.screenX - b.screenX) > 0.75f || abs(a.screenY - b.screenY) > 0.75f
+            }
+            if (changed) {
+                projected = latest
             }
         }
     }

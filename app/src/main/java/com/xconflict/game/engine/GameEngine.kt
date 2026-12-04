@@ -26,6 +26,8 @@ class GameEngine(private val saveManager: SaveStorage) {
     private var pendingAutoDockOnWarp: Boolean = false
     private var tickCounter = 0L
     private var lastAutoSaveMs = System.currentTimeMillis()
+    @Volatile private var hasUnsavedProgress = false
+    @Volatile private var initialSyncDone = false
     private var droneAttackTimer = 0f
     private var offlineCheckTimer = 0f
     private var sentryFireTimer = 0f
@@ -42,13 +44,21 @@ class GameEngine(private val saveManager: SaveStorage) {
 
     private inline fun updateAndPersist(crossinline transform: (GameState) -> GameState) {
         val now = System.currentTimeMillis()
+        var changed = false
         val next = _liveState.updateAndGet { cur ->
             val updated = transform(cur)
-            if (updated == cur) cur else updated.copy(saveUpdatedAtMs = now)
+            if (updated == cur) cur else {
+                changed = true
+                updated.copy(saveUpdatedAtMs = now)
+            }
         }
         _state.value = next
-        saveManager.save(next)
-        scheduleCloudPush()
+        if (changed) {
+            lastAutoSaveMs = now
+            hasUnsavedProgress = false
+            saveManager.save(next)
+            scheduleCloudPush(debounceMs = 1_500L)
+        }
     }
 
     init {
@@ -69,7 +79,10 @@ class GameEngine(private val saveManager: SaveStorage) {
         _state.value = initialState
         startLoop()
         if (initialState.settings.syncServerUrl.isNotBlank() && initialState.settings.autoSyncEnabled) {
+            initialSyncDone = false
             syncOnResume()
+        } else {
+            initialSyncDone = true
         }
     }
 
@@ -188,7 +201,9 @@ class GameEngine(private val saveManager: SaveStorage) {
         simJob = scope.launch {
             var lastNs = System.nanoTime()
             while (isActive) {
-                delay(16L) // ~60 Hz smooth kinematics & physics simulation
+                val cur = _liveState.value
+                val loopDelayMs = if (cur.flightMode == FlightMode.DOCKED || cur.activeOverlay != ActiveOverlay.NONE) 40L else 16L
+                delay(loopDelayMs)
                 val nowNs = System.nanoTime()
                 val dt = ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0.004f, 0.1f)
                 lastNs = nowNs
@@ -198,10 +213,16 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun pauseAndSave() {
-        val stamped = _liveState.updateAndGet { it.copy(saveUpdatedAtMs = System.currentTimeMillis()) }
+        val now = System.currentTimeMillis()
+        val stamped = _liveState.updateAndGet {
+            if (hasUnsavedProgress || it.saveUpdatedAtMs == 0L) it.copy(saveUpdatedAtMs = now) else it
+        }
         _state.value = stamped
+        lastAutoSaveMs = now
+        val shouldSync = hasUnsavedProgress || stamped.lastSyncedAtMs == 0L
+        hasUnsavedProgress = false
         saveManager.save(stamped)
-        if (stamped.settings.syncServerUrl.isNotBlank() && stamped.settings.autoSyncEnabled) {
+        if (initialSyncDone && shouldSync && stamped.settings.syncServerUrl.isNotBlank() && stamped.settings.autoSyncEnabled) {
             scope.launch(Dispatchers.IO) { pushCurrentSaveInternal(force = false) }
         }
     }
@@ -215,7 +236,7 @@ class GameEngine(private val saveManager: SaveStorage) {
 
     private fun scheduleCloudPush(debounceMs: Long = 1_200L) {
         val cfg = _liveState.value.settings
-        if (cfg.syncServerUrl.isBlank() || !cfg.autoSyncEnabled) return
+        if (!initialSyncDone || cfg.syncServerUrl.isBlank() || !cfg.autoSyncEnabled) return
         pendingSyncJob?.cancel()
         pendingSyncJob = scope.launch(Dispatchers.IO) {
             delay(debounceMs)
@@ -332,6 +353,7 @@ class GameEngine(private val saveManager: SaveStorage) {
             }
 
             if (!remote.exists || remote.stateJson == null) {
+                initialSyncDone = true
                 if (SaveManager.hasMeaningfulProgress(snapshot)) {
                     pushCurrentSaveUnlocked(force = false)
                 } else {
@@ -341,12 +363,25 @@ class GameEngine(private val saveManager: SaveStorage) {
             }
 
             val localHasProgress = SaveManager.hasMeaningfulProgress(snapshot)
-            val remoteIsNewer = remote.revision > snapshot.syncRevision ||
-                (remote.savedAtMs > snapshot.saveUpdatedAtMs + 1_500L)
+            val localScore = SaveManager.computeProgressScore(snapshot)
+            val remoteAheadByRev = remote.revision > snapshot.syncRevision
+            val remoteAheadByTime = remote.revision == snapshot.syncRevision &&
+                remote.savedAtMs > snapshot.saveUpdatedAtMs + 1_500L
+            val remoteMuchRicher = snapshot.syncRevision == 0 && remote.progressScore > localScore + 10_000L
 
             when {
                 !localHasProgress && remote.progressScore > 5_000L -> applyRemoteEnvelope(remote)
-                remoteIsNewer && remote.savedAtMs >= snapshot.saveUpdatedAtMs -> applyRemoteEnvelope(remote)
+                remoteAheadByRev || remoteAheadByTime || remoteMuchRicher -> applyRemoteEnvelope(remote)
+                remote.revision == snapshot.syncRevision && !hasUnsavedProgress && snapshot.saveUpdatedAtMs <= remote.savedAtMs -> {
+                    updateAction {
+                        it.copy(
+                            isSyncing = false,
+                            syncRevision = remote.revision,
+                            lastSyncedAtMs = System.currentTimeMillis(),
+                            syncStatusText = "Up to date (rev #${remote.revision})"
+                        )
+                    }
+                }
                 localHasProgress -> pushCurrentSaveUnlocked(force = false)
                 else -> updateAction {
                     it.copy(
@@ -357,6 +392,7 @@ class GameEngine(private val saveManager: SaveStorage) {
                     )
                 }
             }
+            initialSyncDone = true
         }
     }
 
@@ -402,9 +438,15 @@ class GameEngine(private val saveManager: SaveStorage) {
             _state.value = updated
             saveManager.save(updated)
         } else if (res.serverEnvelope != null && res.conflictReason != null) {
-            // Server blocked stale or starter overwrite — apply newer server save automatically
+            // Server blocked stale, starter, or regression overwrite — pull latest server save automatically
             val serverEnv = res.serverEnvelope
-            if (serverEnv.stateJson != null && (!SaveManager.hasMeaningfulProgress(snapshot) || serverEnv.savedAtMs >= snapshot.saveUpdatedAtMs)) {
+            if (serverEnv.stateJson != null && (
+                    serverEnv.revision > snapshot.syncRevision ||
+                    res.conflictReason == "stale_revision" ||
+                    res.conflictReason == "progress_regression_blocked" ||
+                    !SaveManager.hasMeaningfulProgress(snapshot)
+                )
+            ) {
                 applyRemoteEnvelope(serverEnv)
             } else {
                 updateAction { s ->
@@ -450,6 +492,9 @@ class GameEngine(private val saveManager: SaveStorage) {
         )
         _liveState.value = processed
         _state.value = processed
+        hasUnsavedProgress = false
+        lastAutoSaveMs = System.currentTimeMillis()
+        initialSyncDone = true
         saveManager.save(processed)
     }
 
@@ -466,12 +511,13 @@ class GameEngine(private val saveManager: SaveStorage) {
                 s = processOfflineProgress(s)
             }
 
-            // Periodic autosave every 20 seconds
-            if (now - lastAutoSaveMs > 20_000L) {
+            // Smart timed autosave: only writes & syncs every 2 minutes if progression actually changed
+            if (hasUnsavedProgress && now - lastAutoSaveMs >= 120_000L) {
                 lastAutoSaveMs = now
+                hasUnsavedProgress = false
                 s = s.copy(saveUpdatedAtMs = now)
                 saveManager.save(s)
-                scheduleCloudPush(debounceMs = 500L)
+                scheduleCloudPush(debounceMs = 1_500L)
             }
 
             // Decay scan wave
@@ -1185,6 +1231,36 @@ class GameEngine(private val saveManager: SaveStorage) {
             )
         }
 
+        val progressChanged = next.credits != prev.credits ||
+            next.oreHold != prev.oreHold ||
+            next.moonHold != prev.moonHold ||
+            next.lootHold != prev.lootHold ||
+            next.skillLevels != prev.skillLevels ||
+            next.activeTraining != prev.activeTraining ||
+            next.conqueredSystems != prev.conqueredSystems ||
+            next.moonExtractors != prev.moonExtractors ||
+            next.currentSystemId != prev.currentSystemId
+
+        val milestoneInTick = (next.flightMode == FlightMode.DOCKED && prev.flightMode != FlightMode.DOCKED) ||
+            next.currentSystemId != prev.currentSystemId ||
+            next.skillLevels != prev.skillLevels ||
+            next.conqueredSystems.size != prev.conqueredSystems.size
+
+        if (milestoneInTick) {
+            lastAutoSaveMs = now
+            hasUnsavedProgress = false
+            saveManager.save(next)
+            scheduleCloudPush(debounceMs = 1_500L)
+        } else if (progressChanged) {
+            hasUnsavedProgress = true
+        }
+
+        val uiIntervalNs = if (next.settings.batterySaver && next.flightMode == FlightMode.IDLE && next.beams.isEmpty()) {
+            350_000_000L
+        } else {
+            100_000_000L
+        }
+
         val shouldPublishUi = next.flightMode != prev.flightMode ||
             next.activeOverlay != prev.activeOverlay ||
             next.currentSystemId != prev.currentSystemId ||
@@ -1202,7 +1278,7 @@ class GameEngine(private val saveManager: SaveStorage) {
             next.autopilotActive != prev.autopilotActive ||
             next.oreHold != prev.oreHold ||
             next.lootHold != prev.lootHold ||
-            (nowNs - lastUiPublishNs) >= 100_000_000L
+            (nowNs - lastUiPublishNs) >= uiIntervalNs
 
         if (shouldPublishUi) {
             lastUiPublishNs = nowNs

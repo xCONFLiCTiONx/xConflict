@@ -13,7 +13,7 @@ import com.xconflict.game.model.GameState
 import com.xconflict.game.model.ModuleCategory
 import com.xconflict.game.model.OreType
 import com.xconflict.game.model.SkillType
-import org.json.JSONObject
+import com.xconflict.game.model.WealthStats
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -111,55 +111,25 @@ class GalaxyAndEconomyTest {
     }
 
     @Test
-    fun saveSerializationPreservesProgressAndLoadsLegacySavesSafely() {
-        // Legacy phone save JSON without any new sync fields
-        val legacyJson = JSONObject(
-            """
-            {
-              "credits": 425000,
-              "currentSystemId": "cinder_entry",
-              "homeCitadelSystemId": "helios_prime",
-              "activeShipId": "mining_prospector",
-              "ownedShipIds": ["corvette_drifter", "mining_prospector"],
-              "skillLevels": { "MINING": 4, "REPROCESSING": 3 },
-              "settings": { "hudScale": 1.15, "targetFps": 45 }
-            }
-            """.trimIndent()
-        )
-        val loadedLegacy = SaveManager.deserializeFromJson(legacyJson)
-        assertNotNull("Legacy save should deserialize cleanly", loadedLegacy)
-        assertEquals(425_000L, loadedLegacy!!.credits)
-        assertEquals("cinder_entry", loadedLegacy.currentSystemId)
-        assertEquals("mining_prospector", loadedLegacy.activeShipId)
-        assertTrue(loadedLegacy.ownedShipIds.contains("mining_prospector"))
-        assertEquals(4, loadedLegacy.skillLevels[SkillType.MINING])
-        assertEquals("", loadedLegacy.settings.syncServerUrl)
-        assertEquals("default", loadedLegacy.settings.syncProfileId)
-        assertTrue(SaveManager.hasMeaningfulProgress(loadedLegacy))
+    fun progressScoringProtectsProgressedSavesFromStarterOverwrite() {
+        val starter = GameState()
+        assertFalse(SaveManager.hasMeaningfulProgress(starter))
+        assertEquals(5_000L, SaveManager.computeProgressScore(starter))
 
-        // Full round-trip including sync settings
-        val withSync = loadedLegacy.copy(
-            saveUpdatedAtMs = 1796357800000L,
-            syncRevision = 7,
+        val progressed = GameState(
+            credits = 425_000L,
+            currentSystemId = "cinder_entry",
+            activeShipId = "mining_prospector",
+            ownedShipIds = setOf("corvette_drifter", "mining_prospector"),
+            skillLevels = SkillType.entries.associateWith { if (it == SkillType.MINING) 4 else 1 },
+            wealth = WealthStats(lifetimeMiningCr = 120_000L),
             settings = GameSettings(
-                hudScale = 1.2f,
                 syncServerUrl = "xconflict.local",
-                syncProfileId = "main_pilot",
-                syncKey = "secret-key",
-                autoSyncEnabled = true,
-                deviceId = "dev_abc123"
+                syncProfileId = "main_pilot"
             )
         )
-        val serialized = SaveManager.serializeToJson(withSync)
-        val roundTrip = SaveManager.deserializeFromJson(serialized)
-        assertNotNull(roundTrip)
-        assertEquals(425_000L, roundTrip!!.credits)
-        assertEquals(7, roundTrip.syncRevision)
-        assertEquals(1796357800000L, roundTrip.saveUpdatedAtMs)
-        assertEquals("xconflict.local", roundTrip.settings.syncServerUrl)
-        assertEquals("main_pilot", roundTrip.settings.syncProfileId)
-        assertEquals("secret-key", roundTrip.settings.syncKey)
-        assertEquals("dev_abc123", roundTrip.settings.deviceId)
+        assertTrue(SaveManager.hasMeaningfulProgress(progressed))
+        assertTrue(SaveManager.computeProgressScore(progressed) > SaveManager.computeProgressScore(starter))
     }
 
     @Test

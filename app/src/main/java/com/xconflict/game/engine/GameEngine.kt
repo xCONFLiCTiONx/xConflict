@@ -6,6 +6,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.UUID
 import kotlin.math.*
 import kotlin.random.Random
 
@@ -29,20 +32,45 @@ class GameEngine(private val saveManager: SaveStorage) {
     private var ratBeamTimer = 0f
     private var ratBeamSlot = 0
     private var lastUiPublishNs = 0L
+    private val syncMutex = Mutex()
+    private var pendingSyncJob: Job? = null
 
     private inline fun updateAction(crossinline transform: (GameState) -> GameState) {
         val next = _liveState.updateAndGet { transform(it) }
         _state.value = next
     }
 
+    private inline fun updateAndPersist(crossinline transform: (GameState) -> GameState) {
+        val now = System.currentTimeMillis()
+        val next = _liveState.updateAndGet { cur ->
+            val updated = transform(cur)
+            if (updated == cur) cur else updated.copy(saveUpdatedAtMs = now)
+        }
+        _state.value = next
+        saveManager.save(next)
+        scheduleCloudPush()
+    }
+
     init {
         val loaded = saveManager.load()
-        val initial = loaded ?: GameState()
+        val initial = loaded ?: GameState(
+            settings = GameSettings(
+                deviceId = "dev_" + UUID.randomUUID().toString().replace("-", "").take(10)
+            )
+        )
         val hydrated = hydrateShipAndSystem(initial, warpToBeltOnFreshStart = (loaded == null))
-        val initialState = processOfflineProgress(hydrated)
+        var initialState = processOfflineProgress(hydrated)
+        if (initialState.settings.syncServerUrl.isNotBlank()) {
+            initialState = initialState.copy(
+                syncStatusText = "Configured (rev #${initialState.syncRevision})"
+            )
+        }
         _liveState.value = initialState
         _state.value = initialState
         startLoop()
+        if (initialState.settings.syncServerUrl.isNotBlank() && initialState.settings.autoSyncEnabled) {
+            syncOnResume()
+        }
     }
 
     private fun buildInitialModules(fitting: List<String>): List<FittedModuleState> {
@@ -170,13 +198,259 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun pauseAndSave() {
-        saveManager.save(_liveState.value)
+        val stamped = _liveState.updateAndGet { it.copy(saveUpdatedAtMs = System.currentTimeMillis()) }
+        _state.value = stamped
+        saveManager.save(stamped)
+        if (stamped.settings.syncServerUrl.isNotBlank() && stamped.settings.autoSyncEnabled) {
+            scope.launch(Dispatchers.IO) { pushCurrentSaveInternal(force = false) }
+        }
     }
 
     fun shutdown() {
-        saveManager.save(_liveState.value)
+        val stamped = _liveState.updateAndGet { it.copy(saveUpdatedAtMs = System.currentTimeMillis()) }
+        saveManager.save(stamped)
         simJob?.cancel()
         scope.cancel()
+    }
+
+    private fun scheduleCloudPush(debounceMs: Long = 1_200L) {
+        val cfg = _liveState.value.settings
+        if (cfg.syncServerUrl.isBlank() || !cfg.autoSyncEnabled) return
+        pendingSyncJob?.cancel()
+        pendingSyncJob = scope.launch(Dispatchers.IO) {
+            delay(debounceMs)
+            pushCurrentSaveInternal(force = false)
+        }
+    }
+
+    fun syncOnResume() {
+        val cfg = _liveState.value.settings
+        if (cfg.syncServerUrl.isBlank() || !cfg.autoSyncEnabled) return
+        scope.launch(Dispatchers.IO) {
+            syncBidirectionalInternal(quietIfUnreachable = true)
+        }
+    }
+
+    fun testSyncConnection() {
+        val cfg = _liveState.value.settings
+        if (cfg.syncServerUrl.isBlank()) {
+            updateAction { it.copy(syncStatusText = "Enter server IP or hostname first") }
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            updateAction { it.copy(isSyncing = true, syncStatusText = "Testing connection...") }
+            val res = CloudSyncClient.testHealth(cfg.syncServerUrl, cfg.syncKey)
+            updateAction { s ->
+                s.copy(
+                    isSyncing = false,
+                    syncStatusText = if (res.ok) "Connected (${res.latencyMs}ms)" else "Failed: ${res.message}",
+                    logs = appendLog(
+                        s.logs,
+                        if (res.ok) "Sync server reachable (${res.latencyMs}ms)." else "Sync test failed: ${res.message}",
+                        if (res.ok) 0xFF22C55E else 0xFFEF4444
+                    )
+                )
+            }
+        }
+    }
+
+    fun syncNow() {
+        val cfg = _liveState.value.settings
+        if (cfg.syncServerUrl.isBlank()) {
+            updateAction { it.copy(syncStatusText = "Enter server IP or hostname first") }
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            syncBidirectionalInternal(quietIfUnreachable = false)
+        }
+    }
+
+    fun uploadSaveToServer(force: Boolean = true) {
+        val cfg = _liveState.value.settings
+        if (cfg.syncServerUrl.isBlank()) {
+            updateAction { it.copy(syncStatusText = "Enter server IP or hostname first") }
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            pushCurrentSaveInternal(force = force)
+        }
+    }
+
+    fun downloadSaveFromServer() {
+        val cfg = _liveState.value.settings
+        if (cfg.syncServerUrl.isBlank()) {
+            updateAction { it.copy(syncStatusText = "Enter server IP or hostname first") }
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            syncMutex.withLock {
+                updateAction { it.copy(isSyncing = true, syncStatusText = "Downloading save...") }
+                val remote = CloudSyncClient.fetchRemote(cfg.syncServerUrl, cfg.syncProfileId, cfg.syncKey)
+                if (remote == null || remote.error != null) {
+                    updateAction { s ->
+                        s.copy(
+                            isSyncing = false,
+                            syncStatusText = "Download failed: ${remote?.error ?: "No response"}",
+                            logs = appendLog(s.logs, "Cloud download failed: ${remote?.error ?: "No response"}", 0xFFEF4444)
+                        )
+                    }
+                    return@withLock
+                }
+                if (!remote.exists || remote.stateJson == null) {
+                    updateAction { s ->
+                        s.copy(
+                            isSyncing = false,
+                            syncStatusText = "No save on server for '${CloudSyncClient.sanitizeProfileId(cfg.syncProfileId)}'",
+                            logs = appendLog(s.logs, "No cloud save found on server yet.", 0xFFFAAD3F)
+                        )
+                    }
+                    return@withLock
+                }
+                applyRemoteEnvelope(remote)
+            }
+        }
+    }
+
+    private suspend fun syncBidirectionalInternal(quietIfUnreachable: Boolean) {
+        syncMutex.withLock {
+            val snapshot = _liveState.value
+            val cfg = snapshot.settings
+            if (cfg.syncServerUrl.isBlank()) return
+            updateAction { it.copy(isSyncing = true, syncStatusText = "Checking server...") }
+
+            val remote = CloudSyncClient.fetchRemote(cfg.syncServerUrl, cfg.syncProfileId, cfg.syncKey)
+            if (remote == null || remote.error != null) {
+                val err = remote?.error ?: "Unreachable"
+                updateAction { s ->
+                    s.copy(
+                        isSyncing = false,
+                        syncStatusText = "Offline ($err)",
+                        logs = if (quietIfUnreachable) s.logs else appendLog(s.logs, "Cloud sync error: $err", 0xFFEF4444)
+                    )
+                }
+                return
+            }
+
+            if (!remote.exists || remote.stateJson == null) {
+                if (SaveManager.hasMeaningfulProgress(snapshot)) {
+                    pushCurrentSaveUnlocked(force = false)
+                } else {
+                    updateAction { it.copy(isSyncing = false, syncStatusText = "Connected (no remote save yet)") }
+                }
+                return
+            }
+
+            val localHasProgress = SaveManager.hasMeaningfulProgress(snapshot)
+            val remoteIsNewer = remote.revision > snapshot.syncRevision ||
+                (remote.savedAtMs > snapshot.saveUpdatedAtMs + 1_500L)
+
+            when {
+                !localHasProgress && remote.progressScore > 5_000L -> applyRemoteEnvelope(remote)
+                remoteIsNewer && remote.savedAtMs >= snapshot.saveUpdatedAtMs -> applyRemoteEnvelope(remote)
+                localHasProgress -> pushCurrentSaveUnlocked(force = false)
+                else -> updateAction {
+                    it.copy(
+                        isSyncing = false,
+                        syncRevision = remote.revision,
+                        lastSyncedAtMs = System.currentTimeMillis(),
+                        syncStatusText = "Up to date (rev #${remote.revision})"
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun pushCurrentSaveInternal(force: Boolean) {
+        syncMutex.withLock {
+            pushCurrentSaveUnlocked(force)
+        }
+    }
+
+    private fun pushCurrentSaveUnlocked(force: Boolean) {
+        val snapshot = _liveState.value
+        val cfg = snapshot.settings
+        if (cfg.syncServerUrl.isBlank()) return
+        if (!force && !SaveManager.hasMeaningfulProgress(snapshot) && snapshot.syncRevision == 0) {
+            updateAction { it.copy(isSyncing = false, syncStatusText = "Ready (local starter untouched)") }
+            return
+        }
+
+        updateAction { it.copy(isSyncing = true, syncStatusText = "Uploading save...") }
+        val stampedMs = if (snapshot.saveUpdatedAtMs > 0L) snapshot.saveUpdatedAtMs else System.currentTimeMillis()
+        val json = SaveManager.serializeToJson(snapshot, includeSettings = false)
+        val res = CloudSyncClient.uploadSave(
+            rawUrl = cfg.syncServerUrl,
+            profileId = cfg.syncProfileId,
+            syncKey = cfg.syncKey,
+            deviceId = cfg.deviceId.ifBlank { "device" },
+            baseRevision = snapshot.syncRevision,
+            savedAtMs = stampedMs,
+            stateJson = json,
+            force = force
+        )
+        if (res.ok) {
+            val now = System.currentTimeMillis()
+            val updated = _liveState.updateAndGet { s ->
+                s.copy(
+                    isSyncing = false,
+                    syncRevision = res.revision,
+                    saveUpdatedAtMs = stampedMs,
+                    lastSyncedAtMs = now,
+                    syncStatusText = "Synced rev #${res.revision}"
+                )
+            }
+            _state.value = updated
+            saveManager.save(updated)
+        } else if (res.serverEnvelope != null && res.conflictReason != null) {
+            // Server blocked stale or starter overwrite — apply newer server save automatically
+            val serverEnv = res.serverEnvelope
+            if (serverEnv.stateJson != null && (!SaveManager.hasMeaningfulProgress(snapshot) || serverEnv.savedAtMs >= snapshot.saveUpdatedAtMs)) {
+                applyRemoteEnvelope(serverEnv)
+            } else {
+                updateAction { s ->
+                    s.copy(
+                        isSyncing = false,
+                        syncStatusText = "Conflict (${res.conflictReason}) — server rev #${serverEnv.revision}",
+                        logs = appendLog(s.logs, "Sync conflict (${res.conflictReason}). Tap UPLOAD or LOAD in Settings.", 0xFFFAAD3F)
+                    )
+                }
+            }
+        } else {
+            updateAction { s ->
+                s.copy(
+                    isSyncing = false,
+                    syncStatusText = "Sync failed: ${res.error ?: "Unknown error"}"
+                )
+            }
+        }
+    }
+
+    private fun applyRemoteEnvelope(remote: RemoteSaveEnvelope) {
+        val stateObj = remote.stateJson ?: return
+        val parsed = SaveManager.deserializeFromJson(stateObj) ?: return
+        val current = _liveState.value
+        // Preserve this device's own UI & sync settings and active overlay
+        val merged = parsed.copy(
+            settings = current.settings,
+            activeOverlay = current.activeOverlay,
+            saveUpdatedAtMs = remote.savedAtMs,
+            syncRevision = remote.revision,
+            lastSyncedAtMs = System.currentTimeMillis(),
+            isSyncing = false,
+            syncStatusText = "Synced rev #${remote.revision}"
+        )
+        val hydrated = hydrateShipAndSystem(merged, warpToBeltOnFreshStart = false)
+        val processed = processOfflineProgress(hydrated).copy(
+            activeOverlay = current.activeOverlay,
+            logs = appendLog(
+                hydrated.logs,
+                "Loaded cloud save rev #${remote.revision} (${hydrated.currentSystem.name}).",
+                0xFF38BDF8
+            )
+        )
+        _liveState.value = processed
+        _state.value = processed
+        saveManager.save(processed)
     }
 
     private fun tick(dt: Float, now: Long, nowNs: Long) {
@@ -195,7 +469,9 @@ class GameEngine(private val saveManager: SaveStorage) {
             // Periodic autosave every 20 seconds
             if (now - lastAutoSaveMs > 20_000L) {
                 lastAutoSaveMs = now
+                s = s.copy(saveUpdatedAtMs = now)
                 saveManager.save(s)
+                scheduleCloudPush(debounceMs = 500L)
             }
 
             // Decay scan wave
@@ -1427,6 +1703,7 @@ class GameEngine(private val saveManager: SaveStorage) {
             else -> "Jumped to ${nextSys.name} (${formatSec(nextSys.security)} ${nextSys.securityBand.label}). 6s Gate Cloak active."
         }
 
+        scheduleCloudPush(debounceMs = 900L)
         return s.copy(
             currentSystemId = nextSys.id,
             currentSiteId = arrivalGate.id,
@@ -1444,6 +1721,7 @@ class GameEngine(private val saveManager: SaveStorage) {
             lockedEntityIds = emptyList(),
             selectedEntityId = entities.firstOrNull { it.type == EntityType.PIRATE_RAT }?.id ?: entities.firstOrNull()?.id,
             dangerAlertText = if (hasBubble) "INTERDICTION BUBBLE! Cloak 6s" else if (hasCamp) "GATECAMP DETECTED! Cloak 6s" else null,
+            saveUpdatedAtMs = System.currentTimeMillis(),
             logs = appendLog(s.logs, arrivalLog, if (hasCamp || hasBubble) 0xFFEF4444 else nextSys.securityBand.colorHex)
         )
     }
@@ -1503,6 +1781,7 @@ class GameEngine(private val saveManager: SaveStorage) {
 
         val stationName = s.currentSystem.stationName ?: "${s.currentSystem.name} Sanctuary Citadel"
         val citadelSite = s.warpSites.firstOrNull { it.type == WarpSiteType.STATION }
+        scheduleCloudPush(debounceMs = 800L)
         return s.copy(
             flightMode = FlightMode.DOCKED,
             currentSiteId = citadelSite?.id ?: "station_${s.currentSystemId}",
@@ -1528,12 +1807,13 @@ class GameEngine(private val saveManager: SaveStorage) {
             dangerAlertText = null,
             modules = s.modules.map { it.copy(active = false, cycleProgress = 0f, targetEntityId = null) },
             activeOverlay = ActiveOverlay.STATION,
+            saveUpdatedAtMs = System.currentTimeMillis(),
             logs = appendLog(s.logs, "Docked inside $stationName. Ship repaired & cargo stored in Citadel Hangar.", 0xFF22C55E)
         )
     }
 
     fun undock() {
-        updateAction { s ->
+        updateAndPersist { s ->
             val citadelSite = s.warpSites.firstOrNull { it.type == WarpSiteType.STATION } ?: s.warpSites.first()
             val entities = generateEntitiesForSite(s.currentSystem, citadelSite, s.conqueredSystems[s.currentSystemId])
             val nextMods = s.modules.map { m ->
@@ -1556,7 +1836,7 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun setHomeCitadel() {
-        updateAction { s ->
+        updateAndPersist { s ->
             val citadelName = s.currentSystem.stationName ?: "${s.currentSystem.name} Citadel"
             s.copy(
                 homeCitadelSystemId = s.currentSystemId,
@@ -1727,8 +2007,8 @@ class GameEngine(private val saveManager: SaveStorage) {
     // === ECONOMY, REFINING, MARKET, SHIPYARD, FITTING ===
 
     fun refineAllOres() {
-        updateAction { s ->
-            if (s.hangarOres.isEmpty()) return@updateAction s
+        updateAndPersist { s ->
+            if (s.hangarOres.isEmpty()) return@updateAndPersist s
             val sovOutpostBonus = if (s.conqueredSystems[s.currentSystemId]?.hasOutpost == true) 0.08 else 0.0
             val eff = 0.52 + ((s.skillLevels[SkillType.REPROCESSING] ?: 1) - 1) * 0.04 + sovOutpostBonus
             val nextMinerals = s.hangarMinerals.toMutableMap()
@@ -1750,7 +2030,7 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun sellAllHangarItems() {
-        updateAction { s ->
+        updateAndPersist { s ->
             val sovMarketBonus = if (s.conqueredSystems[s.currentSystemId]?.hasOutpost == true) 0.10 else 0.0
             val mult = s.currentSystem.marketPriceMultiplier + sovMarketBonus
             val oreCr = s.hangarOres.entries.sumOf { (o, q) -> (o.basePrice * q * mult).toLong() }
@@ -1758,7 +2038,7 @@ class GameEngine(private val saveManager: SaveStorage) {
             val moonCr = s.hangarMoonOres.entries.sumOf { (m, q) -> (m.basePrice * q * mult).toLong() }
             val lootCr = s.hangarLoot.entries.sumOf { (l, q) -> (l.basePrice * q * mult).toLong() }
             val total = oreCr + minCr + moonCr + lootCr
-            if (total <= 0L) return@updateAction s
+            if (total <= 0L) return@updateAndPersist s
             s.copy(
                 credits = s.credits + total,
                 hangarOres = emptyMap(),
@@ -1777,11 +2057,11 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun buyShip(shipId: String) {
-        updateAction { s ->
-            val ship = GameCatalog.shipById[shipId] ?: return@updateAction s
-            if (shipId in s.ownedShipIds) return@updateAction switchShipInternal(s, shipId)
+        updateAndPersist { s ->
+            val ship = GameCatalog.shipById[shipId] ?: return@updateAndPersist s
+            if (shipId in s.ownedShipIds) return@updateAndPersist switchShipInternal(s, shipId)
             if (s.credits < ship.price) {
-                return@updateAction s.copy(logs = appendLog(s.logs, "Insufficient credits for ${ship.name} (need ${formatCr(ship.price)}).", 0xFFEF4444))
+                return@updateAndPersist s.copy(logs = appendLog(s.logs, "Insufficient credits for ${ship.name} (need ${formatCr(ship.price)}).", 0xFFEF4444))
             }
             val next = s.copy(
                 credits = s.credits - ship.price,
@@ -1794,12 +2074,12 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun manufactureShip(shipId: String) {
-        updateAction { s ->
-            val ship = GameCatalog.shipById[shipId] ?: return@updateAction s
-            if (ship.mineralBuildCost.isEmpty() || shipId in s.ownedShipIds) return@updateAction s
+        updateAndPersist { s ->
+            val ship = GameCatalog.shipById[shipId] ?: return@updateAndPersist s
+            if (ship.mineralBuildCost.isEmpty() || shipId in s.ownedShipIds) return@updateAndPersist s
             val canBuild = ship.mineralBuildCost.all { (min, req) -> (s.hangarMinerals[min] ?: 0) >= req }
             if (!canBuild) {
-                return@updateAction s.copy(logs = appendLog(s.logs, "Not enough refined minerals in Hangar to manufacture ${ship.name}.", 0xFFEF4444))
+                return@updateAndPersist s.copy(logs = appendLog(s.logs, "Not enough refined minerals in Hangar to manufacture ${ship.name}.", 0xFFEF4444))
             }
             val nextMin = s.hangarMinerals.toMutableMap()
             ship.mineralBuildCost.forEach { (min, req) ->
@@ -1817,7 +2097,7 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun switchShip(shipId: String) {
-        updateAction { s -> switchShipInternal(s, shipId) }
+        updateAndPersist { s -> switchShipInternal(s, shipId) }
     }
 
     private fun switchShipInternal(s: GameState, shipId: String): GameState {
@@ -1844,14 +2124,14 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun buyAndFitModule(moduleId: String) {
-        updateAction { s ->
-            val mod = GameCatalog.moduleById[moduleId] ?: return@updateAction s
+        updateAndPersist { s ->
+            val mod = GameCatalog.moduleById[moduleId] ?: return@updateAndPersist s
             val ship = s.activeShip
             if (mod.requiresBarge && ship.shipClass != ShipClass.MINING_BARGE && ship.shipClass != ShipClass.EXHUMER) {
-                return@updateAction s.copy(logs = appendLog(s.logs, "${mod.name} requires a Mining Barge or Exhumer!", 0xFFEF4444))
+                return@updateAndPersist s.copy(logs = appendLog(s.logs, "${mod.name} requires a Mining Barge or Exhumer!", 0xFFEF4444))
             }
             if (s.credits < mod.price) {
-                return@updateAction s.copy(logs = appendLog(s.logs, "Need ${formatCr(mod.price)} to buy ${mod.name}.", 0xFFEF4444))
+                return@updateAndPersist s.copy(logs = appendLog(s.logs, "Need ${formatCr(mod.price)} to buy ${mod.name}.", 0xFFEF4444))
             }
             val currentFit = (s.shipFittings[ship.id] ?: ship.defaultModules).toMutableList()
             val slotCount = when (mod.slot) {
@@ -1882,15 +2162,15 @@ class GameEngine(private val saveManager: SaveStorage) {
     // === MOON FARMING ===
 
     fun deployMoonExtractor(systemId: String, moon: MoonDef) {
-        updateAction { s ->
-            if (s.moonExtractors.containsKey(moon.id)) return@updateAction s
+        updateAndPersist { s ->
+            if (s.moonExtractors.containsKey(moon.id)) return@updateAndPersist s
             val maxExt = s.skillLevels[SkillType.MOON_HARVESTING] ?: 1
             if (s.moonExtractors.size >= maxExt) {
-                return@updateAction s.copy(logs = appendLog(s.logs, "Max Moon Extractors reached ($maxExt). Train Moon Harvesting skill!", 0xFFFAAD3F))
+                return@updateAndPersist s.copy(logs = appendLog(s.logs, "Max Moon Extractors reached ($maxExt). Train Moon Harvesting skill!", 0xFFFAAD3F))
             }
             val cost = 500_000L
             if (s.credits < cost) {
-                return@updateAction s.copy(logs = appendLog(s.logs, "Moon Extractor costs ${formatCr(cost)}.", 0xFFEF4444))
+                return@updateAndPersist s.copy(logs = appendLog(s.logs, "Moon Extractor costs ${formatCr(cost)}.", 0xFFEF4444))
             }
             val ex = MoonExtractorState(
                 moonId = moon.id,
@@ -1913,12 +2193,12 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun upgradeMoonExtractor(moonId: String) {
-        updateAction { s ->
-            val ex = s.moonExtractors[moonId] ?: return@updateAction s
-            if (ex.level >= 5) return@updateAction s
+        updateAndPersist { s ->
+            val ex = s.moonExtractors[moonId] ?: return@updateAndPersist s
+            if (ex.level >= 5) return@updateAndPersist s
             val cost = 750_000L * ex.level
             if (s.credits < cost) {
-                return@updateAction s.copy(logs = appendLog(s.logs, "Upgrade costs ${formatCr(cost)}.", 0xFFEF4444))
+                return@updateAndPersist s.copy(logs = appendLog(s.logs, "Upgrade costs ${formatCr(cost)}.", 0xFFEF4444))
             }
             val upgraded = ex.copy(
                 level = ex.level + 1,
@@ -1933,9 +2213,9 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun collectMoonExtractor(moonId: String) {
-        updateAction { s ->
-            val ex = s.moonExtractors[moonId] ?: return@updateAction s
-            if (ex.storedUnits <= 0) return@updateAction s
+        updateAndPersist { s ->
+            val ex = s.moonExtractors[moonId] ?: return@updateAndPersist s
+            if (ex.storedUnits <= 0) return@updateAndPersist s
             val nextHangarMoons = s.hangarMoonOres.toMutableMap()
             nextHangarMoons[ex.oreType] = (nextHangarMoons[ex.oreType] ?: 0) + ex.storedUnits
             val estVal = ex.oreType.basePrice * ex.storedUnits
@@ -1950,29 +2230,29 @@ class GameEngine(private val saveManager: SaveStorage) {
     // === CONQUEST UPGRADES ===
 
     fun upgradeConqueredSystem(systemId: String, upgradeType: String) {
-        updateAction { s ->
-            val cs = s.conqueredSystems[systemId] ?: return@updateAction s
+        updateAndPersist { s ->
+            val cs = s.conqueredSystems[systemId] ?: return@updateAndPersist s
             val (cost, nextCs, label) = when (upgradeType) {
                 "outpost" -> {
-                    if (cs.hasOutpost) return@updateAction s
+                    if (cs.hasOutpost) return@updateAndPersist s
                     Triple(12_000_000L, cs.copy(hasOutpost = true), "Sovereign Outpost Station")
                 }
                 "ore" -> {
-                    if (cs.oreUpgradeLevel >= 3) return@updateAction s
+                    if (cs.oreUpgradeLevel >= 3) return@updateAndPersist s
                     Triple(4_000_000L * (cs.oreUpgradeLevel + 1), cs.copy(oreUpgradeLevel = cs.oreUpgradeLevel + 1), "Ore Richness Array Lv ${cs.oreUpgradeLevel + 1}")
                 }
                 "anomaly" -> {
-                    if (cs.anomalyUpgradeLevel >= 3) return@updateAction s
+                    if (cs.anomalyUpgradeLevel >= 3) return@updateAndPersist s
                     Triple(4_500_000L * (cs.anomalyUpgradeLevel + 1), cs.copy(anomalyUpgradeLevel = cs.anomalyUpgradeLevel + 1), "Anomaly Hub Lv ${cs.anomalyUpgradeLevel + 1}")
                 }
                 "defense" -> {
-                    if (cs.defenseLevel >= 3) return@updateAction s
+                    if (cs.defenseLevel >= 3) return@updateAndPersist s
                     Triple(3_500_000L * (cs.defenseLevel + 1), cs.copy(defenseLevel = cs.defenseLevel + 1), "Defense Grid Lv ${cs.defenseLevel + 1}")
                 }
-                else -> return@updateAction s
+                else -> return@updateAndPersist s
             }
             if (s.credits < cost) {
-                return@updateAction s.copy(logs = appendLog(s.logs, "Need ${formatCr(cost)} to build $label.", 0xFFEF4444))
+                return@updateAndPersist s.copy(logs = appendLog(s.logs, "Need ${formatCr(cost)} to build $label.", 0xFFEF4444))
             }
             val nextConq = s.conqueredSystems + (systemId to nextCs)
             val sites = if (s.currentSystemId == systemId) generateSitesForSystem(s.currentSystem, nextCs) else s.warpSites
@@ -1988,9 +2268,9 @@ class GameEngine(private val saveManager: SaveStorage) {
     // === SKILLS & SETTINGS ===
 
     fun startSkillTraining(skill: SkillType) {
-        updateAction { s ->
+        updateAndPersist { s ->
             val currentLvl = s.skillLevels[skill] ?: 1
-            if (currentLvl >= 5) return@updateAction s
+            if (currentLvl >= 5) return@updateAndPersist s
             val targetLvl = currentLvl + 1
             val durationSec = skill.baseTrainSeconds * (1L shl (targetLvl - 1)) * (targetLvl - 1)
             val endsAt = System.currentTimeMillis() + durationSec * 1000L

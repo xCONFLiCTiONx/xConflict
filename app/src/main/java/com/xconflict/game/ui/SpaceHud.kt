@@ -823,7 +823,7 @@ private fun TacticalBracketsLayer(
                 val shortName = if (e.name.length > 22) e.name.take(20) + "…" else e.name
                 val extra = if (e.scramStrength > 0) " • SCRAM" else ""
                 val textW = labelPaint.measureText(shortName).coerceAtLeast(98f)
-                val safeLeft = (size.width - 224.dp.toPx() - textW).coerceAtLeast(80f)
+                val safeLeft = (size.width - 248.dp.toPx() - textW).coerceAtLeast(80f)
                 val lx = (cx + sz + 14f).coerceIn(18f, safeLeft)
                 val ly = cy.coerceIn(72f, size.height - 92f)
 

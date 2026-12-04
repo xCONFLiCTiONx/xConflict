@@ -1315,10 +1315,39 @@ private fun SettingsOverlay(state: GameState, engine: GameEngine) {
         uncheckedTrackColor = XColors.RaisedDark,
         uncheckedBorderColor = XColors.BorderHover
     )
+    val inputColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = XColors.TextPrimary,
+        unfocusedTextColor = XColors.TextPrimary,
+        focusedContainerColor = Color(0xFF0A0D14),
+        unfocusedContainerColor = Color(0xFF0A0D14),
+        focusedBorderColor = XColors.Orange,
+        unfocusedBorderColor = XColors.BorderDark,
+        cursorColor = XColors.OrangeBright,
+        focusedLabelColor = XColors.OrangeBright,
+        unfocusedLabelColor = XColors.TextMuted
+    )
+
+    var serverInput by remember(state.settings.syncServerUrl) { mutableStateOf(state.settings.syncServerUrl) }
+    var profileInput by remember(state.settings.syncProfileId) { mutableStateOf(state.settings.syncProfileId) }
+    var keyInput by remember(state.settings.syncKey) { mutableStateOf(state.settings.syncKey) }
+
+    fun saveSyncInputs() {
+        val cleanedUrl = serverInput.trim()
+        val cleanedProfile = profileInput.trim().ifBlank { "default" }
+        val cleanedKey = keyInput.trim()
+        engine.updateSettings {
+            it.copy(
+                syncServerUrl = cleanedUrl,
+                syncProfileId = cleanedProfile,
+                syncKey = cleanedKey
+            )
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         OverlayHeader(
-            title = "SETTINGS — HUD ZOOM & GRAPHICS",
-            subtitle = "Customize readability, framerate, and tactical automation",
+            title = "SETTINGS — SYNC, HUD & GRAPHICS",
+            subtitle = "Cross-device save sync, readability, framerate, and tactical automation",
             credits = state.credits,
             icon = Icons.Rounded.Settings,
             onClose = { engine.setOverlay(ActiveOverlay.NONE) }
@@ -1330,6 +1359,148 @@ private fun SettingsOverlay(state: GameState, engine: GameEngine) {
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            TacticalGlassSurface(cornerRadius = 11.dp, accentColor = XColors.Cyan, showCornerTicks = true) {
+                Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TacticalSectionHeader(
+                        title = "CLOUD SAVE SYNC (CROSS-DEVICE)",
+                        accent = XColors.Cyan,
+                        trailing = "REV #${state.syncRevision}"
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        val statusColor = when {
+                            state.isSyncing -> XColors.Cyan
+                            state.syncStatusText.startsWith("Synced") || state.syncStatusText.startsWith("Connected") || state.syncStatusText.startsWith("Up to date") -> XColors.Green
+                            state.syncStatusText.contains("Failed", ignoreCase = true) || state.syncStatusText.contains("Offline", ignoreCase = true) || state.syncStatusText.contains("Conflict", ignoreCase = true) -> XColors.Red
+                            else -> XColors.OrangeBright
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(statusColor)
+                            )
+                            Text(
+                                text = "Status: ${state.syncStatusText}",
+                                color = statusColor,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (state.settings.deviceId.isNotBlank()) {
+                            Text(
+                                text = "ID: ${state.settings.deviceId}",
+                                color = XColors.TextSubtle,
+                                fontSize = 9.sp,
+                                style = TnumStyle
+                            )
+                        }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = serverInput,
+                            onValueChange = { serverInput = it },
+                            label = { Text("Sync Server (Hostname or IP)", fontSize = 10.sp) },
+                            placeholder = { Text("e.g. xconflict.local or 192.168.1.50:8795", color = XColors.TextSubtle, fontSize = 10.5.sp) },
+                            singleLine = true,
+                            colors = inputColors,
+                            modifier = Modifier.weight(1.7f)
+                        )
+                        OutlinedTextField(
+                            value = profileInput,
+                            onValueChange = { profileInput = it },
+                            label = { Text("Profile", fontSize = 10.sp) },
+                            placeholder = { Text("default", color = XColors.TextSubtle, fontSize = 10.5.sp) },
+                            singleLine = true,
+                            colors = inputColors,
+                            modifier = Modifier.weight(0.7f)
+                        )
+                        OutlinedTextField(
+                            value = keyInput,
+                            onValueChange = { keyInput = it },
+                            label = { Text("Sync Key (Optional)", fontSize = 10.sp) },
+                            placeholder = { Text("Optional", color = XColors.TextSubtle, fontSize = 10.5.sp) },
+                            singleLine = true,
+                            colors = inputColors,
+                            modifier = Modifier.weight(0.8f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "Auto-Sync immediately when progress saves & on app resume",
+                            color = XColors.TextPrimary,
+                            fontSize = 11.sp
+                        )
+                        Switch(
+                            checked = state.settings.autoSyncEnabled,
+                            onCheckedChange = { checked -> engine.updateSettings { it.copy(autoSyncEnabled = checked) } },
+                            colors = switchColors
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                saveSyncInputs()
+                                engine.testSyncConnection()
+                            },
+                            enabled = !state.isSyncing,
+                            border = BorderStroke(1.dp, XColors.Cyan)
+                        ) {
+                            Text("SAVE & TEST", color = XColors.Cyan, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                        Button(
+                            onClick = {
+                                saveSyncInputs()
+                                engine.syncNow()
+                            },
+                            enabled = !state.isSyncing,
+                            colors = ButtonDefaults.buttonColors(containerColor = XColors.Orange, contentColor = XColors.BgDark),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text("SYNC NOW", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                saveSyncInputs()
+                                engine.uploadSaveToServer(force = true)
+                            },
+                            enabled = !state.isSyncing,
+                            border = BorderStroke(1.dp, XColors.Green)
+                        ) {
+                            Text("UPLOAD THIS DEVICE", color = XColors.Green, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                saveSyncInputs()
+                                engine.downloadSaveFromServer()
+                            },
+                            enabled = !state.isSyncing,
+                            border = BorderStroke(1.dp, XColors.OrangeBright)
+                        ) {
+                            Text("LOAD FROM SERVER", color = XColors.OrangeBright, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+
+                    Text(
+                        text = "Autosaves locally + syncs to your server. Server keeps 50 rolling backups and blocks blank starter saves from overwriting progress.",
+                        color = XColors.TextMuted,
+                        fontSize = 9.5.sp
+                    )
+                }
+            }
+
             TacticalGlassSurface(cornerRadius = 11.dp, accentColor = XColors.Orange, showCornerTicks = true) {
                 Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

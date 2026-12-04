@@ -72,6 +72,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         glView?.onResume()
         engine.startLoop()
+        engine.syncOnResume()
     }
 
     override fun onPause() {

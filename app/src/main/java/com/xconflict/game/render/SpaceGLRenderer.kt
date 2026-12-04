@@ -773,7 +773,7 @@ class SpaceGLRenderer(
         }
         if (state.shield > 1f && !isWarping && !isJumping && (shieldBoosterOn || state.shield < state.maxShield * 0.99f)) {
             val takingHits = state.shield < state.maxShield * 0.98f
-            val shieldAlpha = if (takingHits) (0.34f + 0.15f * sin(timeSec * 8f)) else (0.10f + 0.03f * sin(timeSec * 2.2f))
+            val shieldAlpha = if (takingHits) (0.34f + 0.15f * sin(timeSec * 8f)) else (0.07f + 0.025f * sin(timeSec * 2.2f))
             val shieldR = shipScale * 1.46f
             drawFxMesh(
                 mesh = sphereMesh,
@@ -1463,11 +1463,12 @@ class SpaceGLRenderer(
                 vec3 baseCol = vColor * uTint;
 
                 if (uMatType == 1) {
-                    // Asteroid basalt rock strata & glistening crystalline ore veins
+                    // Asteroid smooth rock strata & glistening crystalline ore veins
                     float strata = sin(vLocalPos.y * 12.0 + vLocalPos.x * 5.0) * 0.5 + 0.5;
+                    float microRock = 0.92 + 0.08 * sin(vLocalPos.x * 23.0 + vLocalPos.z * 19.0) * cos(vLocalPos.y * 21.0);
                     float vein = sin(vLocalPos.x * 11.5 + vLocalPos.y * 9.2) * cos(vLocalPos.z * 10.5 - vLocalPos.x * 6.5);
                     float oreSpark = smoothstep(0.40, 0.82, vein);
-                    baseCol = mix(baseCol * (0.82 + 0.28 * strata), uAccent * 1.25, oreSpark * 0.88);
+                    baseCol = mix(baseCol * (0.84 + 0.24 * strata) * microRock, uAccent * 1.25, oreSpark * 0.88);
                     float diff = max(dot(N, L), 0.0);
                     float back = max(dot(N, rimFillDir), 0.0) * 0.22;
                     float spec = ggxSpec(N, H, mix(0.68, 0.22, oreSpark)) * 0.45;
@@ -1503,13 +1504,23 @@ class SpaceGLRenderer(
                     return;
                 }
 
-                // MatType 0 (Starships) & MatType 3 (Citadels / Stargates with lit architectural deck windows)
-                vec3 pScale = (uMatType == 3) ? vec3(7.0, 18.0, 7.0) : vec3(4.2, 5.2, 3.6);
-                vec3 pCell = floor(vLocalPos * pScale);
-                float pHash = fract(sin(dot(pCell, vec3(12.9898, 78.233, 45.164))) * 43758.5453);
-                vec3 pFrac = abs(fract(vLocalPos * pScale) - 0.5);
-                float seam = smoothstep(0.46, 0.495, max(pFrac.x, max(pFrac.y, pFrac.z)));
-                float panelShade = mix(0.86, 1.08, pHash) * (1.0 - seam * 0.22);
+                // MatType 0 (Smooth Aerospace Starships) & MatType 3 (Citadels / Stargates with lit architectural deck windows)
+                float panelShade = 1.0;
+                float pHash = 0.5;
+                if (uMatType == 3) {
+                    vec3 pScale = vec3(7.0, 18.0, 7.0);
+                    vec3 pCell = floor(vLocalPos * pScale);
+                    pHash = fract(sin(dot(pCell, vec3(12.9898, 78.233, 45.164))) * 43758.5453);
+                    vec3 pFrac = abs(fract(vLocalPos * pScale) - 0.5);
+                    float seam = smoothstep(0.46, 0.495, max(pFrac.x, max(pFrac.y, pFrac.z)));
+                    panelShade = mix(0.88, 1.08, pHash) * (1.0 - seam * 0.20);
+                } else {
+                    // Continuous brushed aerospace titanium sheen (zero blocky 3D voxel squares on curved hulls)
+                    float sheen = 0.96 + 0.06 * sin(vLocalPos.z * 14.0 + abs(vLocalPos.x) * 8.0);
+                    float microGroove = smoothstep(0.47, 0.498, abs(fract(vLocalPos.z * 2.2) - 0.5));
+                    panelShade = sheen * (1.0 - microGroove * 0.12);
+                    pHash = 0.35 + 0.30 * sin(vLocalPos.z * 6.0);
+                }
                 baseCol *= panelShade;
 
                 float ndl = max(dot(N, L), 0.0);

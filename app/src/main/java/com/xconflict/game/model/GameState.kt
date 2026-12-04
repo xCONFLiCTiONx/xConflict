@@ -149,7 +149,12 @@ data class GameSettings(
     val targetFps: Int = 60,           // 30 (Eco), 45 (Balanced), 60 (Smooth)
     val batterySaver: Boolean = true,  // Low-power mode in menus/docked
     val autoMineNext: Boolean = true,
-    val orbitRangeKm: Float = 10f
+    val orbitRangeKm: Float = 10f,
+    val syncServerUrl: String = "",    // User-configured hostname or IP:port (never hardcoded)
+    val syncProfileId: String = "default",
+    val syncKey: String = "",
+    val autoSyncEnabled: Boolean = true,
+    val deviceId: String = ""
 )
 
 data class CombatLogEntry(
@@ -248,12 +253,17 @@ data class GameState(
     val moonExtractors: Map<String, MoonExtractorState> = emptyMap(),
     val conqueredSystems: Map<String, ConqueredSystemState> = emptyMap(),
 
-    // Wealth, Logs, UI
+    // Wealth, Logs, UI & Cloud Sync
     val wealth: WealthStats = WealthStats(),
     val settings: GameSettings = GameSettings(),
     val logs: List<CombatLogEntry> = emptyList(),
     val activeOverlay: ActiveOverlay = ActiveOverlay.NONE,
-    val statusToast: String? = null
+    val statusToast: String? = null,
+    val saveUpdatedAtMs: Long = 0L,
+    val syncRevision: Int = 0,
+    val syncStatusText: String = "Not configured",
+    val isSyncing: Boolean = false,
+    val lastSyncedAtMs: Long = 0L
 ) {
     val activeShip: ShipDef get() = GameCatalog.shipById[activeShipId] ?: GameCatalog.ships.first()
     val currentSystem: StarSystemDef get() = GalaxyMap.systemById[currentSystemId] ?: GalaxyMap.systems.first()

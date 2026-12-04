@@ -6,14 +6,20 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-class SaveManager(private val context: Context) {
+interface SaveStorage {
+    fun save(state: GameState)
+    fun load(): GameState?
+}
+
+class SaveManager(private val context: Context) : SaveStorage {
     private val saveFile: File get() = File(context.filesDir, "xconflict_save_v1.json")
 
-    fun save(state: GameState) {
+    override fun save(state: GameState) {
         try {
             val root = JSONObject().apply {
                 put("credits", state.credits)
                 put("currentSystemId", state.currentSystemId)
+                put("homeCitadelSystemId", state.homeCitadelSystemId)
                 put("activeShipId", state.activeShipId)
                 put("ownedShipIds", JSONArray(state.ownedShipIds.toList()))
                 put("ownedModuleIds", JSONArray(state.ownedModuleIds))
@@ -99,7 +105,7 @@ class SaveManager(private val context: Context) {
         }
     }
 
-    fun load(): GameState? {
+    override fun load(): GameState? {
         if (!saveFile.exists()) return null
         return try {
             val root = JSONObject(saveFile.readText())
@@ -204,7 +210,7 @@ class SaveManager(private val context: Context) {
             val settings = if (sObj != null) {
                 GameSettings(
                     hudScale = sObj.optDouble("hudScale", 1.05).toFloat().coerceIn(0.75f, 1.75f),
-                    targetFps = sObj.optInt("targetFps", 30).coerceIn(24, 60),
+                    targetFps = sObj.optInt("targetFps", 60).coerceIn(24, 60),
                     batterySaver = sObj.optBoolean("batterySaver", true),
                     autoMineNext = sObj.optBoolean("autoMineNext", true),
                     orbitRangeKm = sObj.optDouble("orbitRangeKm", 10.0).toFloat()
@@ -215,10 +221,13 @@ class SaveManager(private val context: Context) {
                 .takeIf { GameCatalog.shipById.containsKey(it) } ?: "corvette_drifter"
             val sysId = root.optString("currentSystemId", "helios_prime")
                 .takeIf { GalaxyMap.systemById.containsKey(it) } ?: "helios_prime"
+            val homeId = root.optString("homeCitadelSystemId", "helios_prime")
+                .takeIf { GalaxyMap.systemById.containsKey(it) } ?: "helios_prime"
 
             GameState(
                 credits = root.optLong("credits", 5_000L),
                 currentSystemId = sysId,
+                homeCitadelSystemId = homeId,
                 activeShipId = activeShipId,
                 ownedShipIds = ownedShips,
                 ownedModuleIds = ownedMods,

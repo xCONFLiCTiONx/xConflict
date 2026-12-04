@@ -1,11 +1,21 @@
 package com.xconflict.game
 
+import com.xconflict.game.engine.GameEngine
+import com.xconflict.game.engine.SaveStorage
 import com.xconflict.game.engine.formatCr
+import com.xconflict.game.model.FlightMode
 import com.xconflict.game.model.GalaxyMap
 import com.xconflict.game.model.GameCatalog
+import com.xconflict.game.model.GameState
 import com.xconflict.game.model.OreType
 import org.junit.Assert.*
 import org.junit.Test
+
+private class InMemorySaveStorage : SaveStorage {
+    var saved: GameState? = null
+    override fun save(state: GameState) { saved = state }
+    override fun load(): GameState? = saved
+}
 
 class GalaxyAndEconomyTest {
 
@@ -21,6 +31,15 @@ class GalaxyAndEconomyTest {
     }
 
     @Test
+    fun everySystemHasASafeCitadelSanctuary() {
+        assertEquals(23, GalaxyMap.systems.size)
+        for (sys in GalaxyMap.systems) {
+            assertTrue("Expected Citadel in ${sys.name}", sys.hasStation)
+            assertFalse("Expected Citadel name in ${sys.name}", sys.stationName.isNullOrBlank())
+        }
+    }
+
+    @Test
     fun highSecAndNullSecHaveDistinctOres() {
         val high = GalaxyMap.systemById["helios_prime"]!!
         val deepNull = GalaxyMap.systemById["apex_throne"]!!
@@ -32,11 +51,33 @@ class GalaxyAndEconomyTest {
     }
 
     @Test
-    fun shipDefaultModulesAllExistInCatalog() {
+    fun shipDefaultModulesAndAlignTimesAreValid() {
         for (ship in GameCatalog.ships) {
+            assertTrue("Expected alignTimeSec > 0 for ${ship.name}", ship.alignTimeSec > 0f)
             for (modId in ship.defaultModules) {
                 assertNotNull("Missing module $modId for ${ship.name}", GameCatalog.moduleById[modId])
             }
+        }
+        assertNotNull(GameCatalog.moduleById["mwd_mk1"])
+        assertNotNull(GameCatalog.moduleById["wcs_mk1"])
+        assertNotNull(GameCatalog.moduleById["wcs_mk2"])
+    }
+
+    @Test
+    fun jumpToSystemDoesNotTeleportInstantly() {
+        val engine = GameEngine(InMemorySaveStorage())
+        try {
+            val initial = engine.state.value
+            assertEquals("helios_prime", initial.currentSystemId)
+            assertTrue("Expected player to start inside Citadel Safe Tether", initial.isInCitadelTether)
+
+            engine.jumpToSystem("solaris_gate")
+            val afterRequest = engine.state.value
+            assertEquals("helios_prime", afterRequest.currentSystemId)
+            assertEquals(FlightMode.ALIGNING, afterRequest.flightMode)
+            assertEquals(listOf("solaris_gate"), afterRequest.autopilotRoute)
+        } finally {
+            engine.shutdown()
         }
     }
 

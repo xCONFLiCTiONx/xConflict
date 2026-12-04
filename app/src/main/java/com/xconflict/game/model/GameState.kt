@@ -8,7 +8,9 @@ enum class EntityType {
     MOON_NODE,
     SOV_BEACON,
     STATION,
-    STARGATE
+    STARGATE,
+    SENTRY_TURRET,
+    WARP_BUBBLE
 }
 
 enum class FlightMode {
@@ -17,7 +19,9 @@ enum class FlightMode {
     APPROACH,
     ORBIT,
     KEEP_AT_RANGE,
-    WARPING
+    ALIGNING,
+    WARPING,
+    JUMPING
 }
 
 enum class WarpSiteType {
@@ -69,7 +73,9 @@ data class SpaceEntity(
     val moonId: String? = null,
     val targetSystemId: String? = null,
     val shipShapeId: Int = 3,
-    val seed: Float = 0f
+    val seed: Float = 0f,
+    val scramStrength: Int = 0,
+    val bubbleRadius: Float = 0f
 )
 
 data class FittedModuleState(
@@ -140,8 +146,8 @@ data class WealthStats(
 
 data class GameSettings(
     val hudScale: Float = 1.05f,       // 0.75f .. 1.75f
-    val targetFps: Int = 30,           // 30 (Eco), 45 (Balanced), 60 (Smooth)
-    val batterySaver: Boolean = true,  // Low-power mode on by default
+    val targetFps: Int = 60,           // 30 (Eco), 45 (Balanced), 60 (Smooth)
+    val batterySaver: Boolean = true,  // Low-power mode in menus/docked
     val autoMineNext: Boolean = true,
     val orbitRangeKm: Float = 10f
 )
@@ -167,8 +173,9 @@ enum class ActiveOverlay {
 data class GameState(
     val credits: Long = 5_000L,
     val currentSystemId: String = "helios_prime",
+    val homeCitadelSystemId: String = "helios_prime",
     val currentSiteId: String = "station_helios_prime",
-    val currentSiteName: String = "Helios Central Exchange",
+    val currentSiteName: String = "Helios Prime Keepstar",
     val activeShipId: String = "corvette_drifter",
     val ownedShipIds: Set<String> = setOf("corvette_drifter"),
     val ownedModuleIds: List<String> = emptyList(),
@@ -195,9 +202,24 @@ data class GameState(
     val maxCapacitor: Float = 140f,
 
     // Warp & Autopilot
+    val alignProgress: Float = 0f,
     val warpProgress: Float = 0f,
+    val warpDistanceTotalAu: Float = 0f,
+    val warpDistanceRemainingAu: Float = 0f,
+    val warpCurrentSpeedAu: Float = 0f,
     val warpTargetSiteName: String? = null,
+    val jumpProgress: Float = 0f,
+    val jumpTargetSystemName: String? = null,
+    val autoDockOnArrival: Boolean = false,
     val autopilotRoute: List<String> = emptyList(),
+    val autopilotActive: Boolean = false,
+
+    // Safety, Cloak & Interdiction
+    val gateCloakRemainingSec: Float = 0f,
+    val isInCitadelTether: Boolean = false,
+    val warpScrambleStrength: Int = 0,
+    val inWarpBubble: Boolean = false,
+    val dangerAlertText: String? = null,
 
     // Targeting & Scanning
     val selectedEntityId: String? = null,
@@ -246,6 +268,14 @@ data class GameState(
     fun oreHoldCapacityM3(): Double {
         val skillLvl = skillLevels[SkillType.ORE_COMPRESSION] ?: 1
         return activeShip.oreHoldM3 * (1.0 + (skillLvl - 1) * 0.08)
+    }
+
+    fun playerWarpStability(): Int {
+        val modStab = modules.sumOf { m ->
+            val def = GameCatalog.moduleById[m.moduleId]
+            if (def?.category == ModuleCategory.WARP_STABILIZER) def.powerValue.toInt() else 0
+        }
+        return activeShip.baseWarpStability + modStab
     }
 
     fun estimateCargoValue(): Long {

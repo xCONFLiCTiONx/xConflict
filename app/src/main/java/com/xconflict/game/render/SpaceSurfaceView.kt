@@ -7,11 +7,16 @@ import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import com.xconflict.game.model.GameState
+import javax.microedition.khronos.egl.EGL10
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.egl.EGLDisplay
+import kotlin.math.hypot
 
 @SuppressLint("ViewConstructor")
 class SpaceSurfaceView(
     context: Context,
-    stateProvider: () -> GameState
+    stateProvider: () -> GameState,
+    private val onTapEntity: (String) -> Unit
 ) : GLSurfaceView(context) {
 
     val spaceRenderer = SpaceGLRenderer(stateProvider)
@@ -29,7 +34,7 @@ class SpaceSurfaceView(
             }
 
             override fun onScale(detector: ScaleGestureDetector): Boolean {
-                spaceRenderer.cameraDist = (spaceRenderer.cameraDist / detector.scaleFactor).coerceIn(5.5f, 38f)
+                spaceRenderer.targetDist = (spaceRenderer.targetDist / detector.scaleFactor).coerceIn(5.0f, 38f)
                 return true
             }
 
@@ -46,11 +51,23 @@ class SpaceSurfaceView(
                 spaceRenderer.resetCamera()
                 return true
             }
+
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                val hit = spaceRenderer.projectedEntities
+                    .filter { it.inFront }
+                    .minByOrNull { hypot(it.screenX - e.x, it.screenY - e.y) }
+                if (hit != null && hypot(hit.screenX - e.x, hit.screenY - e.y) < 92f) {
+                    onTapEntity(hit.id)
+                    return true
+                }
+                return false
+            }
         }
     )
 
     init {
         setEGLContextClientVersion(3)
+        setEGLConfigChooser(MsaaConfigChooser())
         setRenderer(spaceRenderer)
         renderMode = RENDERMODE_CONTINUOUSLY
     }
@@ -68,13 +85,50 @@ class SpaceSurfaceView(
                 if (!isScaling && event.pointerCount == 1) {
                     val dx = event.x - prevX
                     val dy = event.y - prevY
-                    spaceRenderer.cameraYaw -= dx * 0.0065f
-                    spaceRenderer.cameraPitch = (spaceRenderer.cameraPitch + dy * 0.0055f).coerceIn(-1.1f, 1.25f)
+                    spaceRenderer.targetYaw -= dx * 0.0065f
+                    spaceRenderer.targetPitch = (spaceRenderer.targetPitch + dy * 0.0055f).coerceIn(-1.15f, 1.25f)
                     prevX = event.x
                     prevY = event.y
                 }
             }
         }
         return true
+    }
+
+    private class MsaaConfigChooser : EGLConfigChooser {
+        override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig {
+            val attempts = listOf(
+                // 4x MSAA RGBA8888 + 24-bit depth
+                intArrayOf(
+                    EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_ALPHA_SIZE, 8,
+                    EGL10.EGL_DEPTH_SIZE, 24, EGL10.EGL_RENDERABLE_TYPE, 0x0040,
+                    EGL10.EGL_SAMPLE_BUFFERS, 1, EGL10.EGL_SAMPLES, 4,
+                    EGL10.EGL_NONE
+                ),
+                // 2x MSAA fallback
+                intArrayOf(
+                    EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_ALPHA_SIZE, 8,
+                    EGL10.EGL_DEPTH_SIZE, 16, EGL10.EGL_RENDERABLE_TYPE, 0x0040,
+                    EGL10.EGL_SAMPLE_BUFFERS, 1, EGL10.EGL_SAMPLES, 2,
+                    EGL10.EGL_NONE
+                ),
+                // Standard RGBA8888 fallback
+                intArrayOf(
+                    EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_ALPHA_SIZE, 8,
+                    EGL10.EGL_DEPTH_SIZE, 16, EGL10.EGL_RENDERABLE_TYPE, 0x0040,
+                    EGL10.EGL_NONE
+                )
+            )
+            val numConfig = IntArray(1)
+            for (spec in attempts) {
+                if (egl.eglChooseConfig(display, spec, null, 0, numConfig) && numConfig[0] > 0) {
+                    val configs = arrayOfNulls<EGLConfig>(numConfig[0])
+                    if (egl.eglChooseConfig(display, spec, configs, numConfig[0], numConfig)) {
+                        configs[0]?.let { return it }
+                    }
+                }
+            }
+            throw IllegalStateException("No suitable EGLConfig found for OpenGL ES 3")
+        }
     }
 }

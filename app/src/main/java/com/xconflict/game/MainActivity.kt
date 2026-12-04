@@ -44,7 +44,11 @@ class MainActivity : ComponentActivity() {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { ctx ->
-                            SpaceSurfaceView(ctx) { engine.state.value }.also {
+                            SpaceSurfaceView(
+                                context = ctx,
+                                stateProvider = { engine.state.value },
+                                onTapEntity = { entityId -> engine.selectEntity(entityId) }
+                            ).also {
                                 glView = it
                             }
                         }
@@ -52,6 +56,7 @@ class MainActivity : ComponentActivity() {
                     SpaceHud(
                         state = state,
                         engine = engine,
+                        rendererProvider = { glView?.spaceRenderer },
                         onResetCamera = { glView?.spaceRenderer?.resetCamera() }
                     )
                     OverlayHost(

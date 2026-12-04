@@ -9,13 +9,16 @@ import kotlinx.coroutines.flow.update
 import kotlin.math.*
 import kotlin.random.Random
 
-class GameEngine(private val saveManager: SaveManager) {
+class GameEngine(private val saveManager: SaveStorage) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _state = MutableStateFlow(GameState())
     val state: StateFlow<GameState> = _state.asStateFlow()
 
     private var simJob: Job? = null
     private var pendingWarpSite: WarpSite? = null
+    private var pendingJumpSystemId: String? = null
+    private var pendingAutoJumpAfterWarp: String? = null
+    private var pendingAutoDockOnWarp: Boolean = false
     private var tickCounter = 0L
     private var lastAutoSaveMs = System.currentTimeMillis()
     private var droneAttackTimer = 0f
@@ -37,14 +40,8 @@ class GameEngine(private val saveManager: SaveManager) {
         val capBonus = 1f + ((base.skillLevels[SkillType.CAPACITOR] ?: 1) - 1) * 0.08f
         val sites = generateSitesForSystem(base.currentSystem, base.conqueredSystems[base.currentSystemId])
 
-        // Start in Asteroid Belt 1 on fresh launch so the player immediately sees 3D space, asteroids, and mining!
-        val startSite = if (warpToBeltOnFreshStart) {
-            sites.firstOrNull { it.type == WarpSiteType.ASTEROID_BELT } ?: sites.first()
-        } else {
-            sites.firstOrNull { it.type == WarpSiteType.ASTEROID_BELT }
-                ?: sites.firstOrNull { it.type == WarpSiteType.STATION }
-                ?: sites.first()
-        }
+        // Start undocked right outside the system's Citadel in its Safe Tether Sanctuary!
+        val startSite = sites.firstOrNull { it.type == WarpSiteType.STATION } ?: sites.first()
         val entities = generateEntitiesForSite(base.currentSystem, startSite, base.conqueredSystems[base.currentSystemId])
 
         return base.copy(
@@ -62,11 +59,16 @@ class GameEngine(private val saveManager: SaveManager) {
             currentSiteName = startSite.name,
             entities = entities,
             flightMode = FlightMode.IDLE,
+            shipX = 0f,
+            shipY = 0f,
+            shipZ = 4.5f,
+            shipYaw = 0f,
+            isInCitadelTether = true,
             logs = listOf(
                 CombatLogEntry(
                     System.currentTimeMillis(),
-                    "Welcome to xConflict. Arrived at ${startSite.name} (${base.currentSystem.name} ${formatSec(base.currentSystem.security)}).",
-                    0xFFFAAD3F
+                    "Welcome to xConflict. Undocked inside ${startSite.name} Safe Tether (${base.currentSystem.name} ${formatSec(base.currentSystem.security)}).",
+                    0xFF22C55E
                 )
             )
         )
@@ -194,16 +196,132 @@ class GameEngine(private val saveManager: SaveManager) {
 
             if (s.flightMode == FlightMode.DOCKED) return@update s
 
-            // Warp progression
+            // Active speed multipliers (Afterburner +75%, Microwarpdrive +220%)
+            val abActive = s.modules.any { m ->
+                m.active && GameCatalog.moduleById[m.moduleId]?.category == ModuleCategory.AFTERBURNER
+            }
+            val mwdActive = s.modules.any { m ->
+                m.active && GameCatalog.moduleById[m.moduleId]?.category == ModuleCategory.MICROWARPDRIVE
+            }
+            val maxSpeed = s.activeShip.maxSpeedMs * (if (mwdActive) 3.2f else if (abActive) 1.75f else 1f)
+
+            // Gate Cloak decay & danger evaluation
+            var cloakSec = (s.gateCloakRemainingSec - dt).coerceAtLeast(0f)
+            val isCloaked = cloakSec > 0f
+
+            // Auto-advance autopilot safely after brief arrival check if gate is clear
+            if (s.autopilotActive && s.autopilotRoute.isNotEmpty() && s.flightMode == FlightMode.IDLE) {
+                val hasThreat = s.entities.any { it.type == EntityType.PIRATE_RAT || it.type == EntityType.WARP_BUBBLE }
+                if (hasThreat) {
+                    s = s.copy(
+                        autopilotActive = false,
+                        dangerAlertText = "GATECAMP! Autopilot disengaged — burn out or crash gate!",
+                        logs = appendLog(s.logs, "Autopilot paused: Hostile gatecamp / bubble detected on gate!", 0xFFEF4444)
+                    )
+                } else if (cloakSec <= 4.0f) {
+                    val nextSysId = s.autopilotRoute.first()
+                    val gateSite = s.warpSites.firstOrNull { it.type == WarpSiteType.STARGATE && it.targetSystemId == nextSysId }
+                    if (gateSite != null) {
+                        cloakSec = 0f
+                        pendingWarpSite = gateSite
+                        pendingAutoJumpAfterWarp = nextSysId
+                        pendingAutoDockOnWarp = false
+                        return@update s.copy(
+                            flightMode = FlightMode.ALIGNING,
+                            alignProgress = 0f,
+                            warpProgress = 0f,
+                            warpDistanceTotalAu = gateSite.distanceAu,
+                            warpDistanceRemainingAu = gateSite.distanceAu,
+                            warpTargetSiteName = gateSite.name,
+                            gateCloakRemainingSec = 0f,
+                            dangerAlertText = null,
+                            logs = appendLog(s.logs, "Autopilot aligning -> ${gateSite.name} (${String.format("%.1f", gateSite.distanceAu)} AU)", 0xFF38BDF8)
+                        )
+                    }
+                }
+            }
+
+            // Stage 1: ALIGNING to warp vector (disruptable by scramblers / bubbles!)
+            if (s.flightMode == FlightMode.ALIGNING) {
+                if (s.warpScrambleStrength > s.playerWarpStability() || s.inWarpBubble) {
+                    pendingWarpSite = null
+                    pendingAutoJumpAfterWarp = null
+                    pendingAutoDockOnWarp = false
+                    return@update s.copy(
+                        flightMode = FlightMode.IDLE,
+                        alignProgress = 0f,
+                        warpTargetSiteName = null,
+                        autoDockOnArrival = false,
+                        autopilotActive = false,
+                        dangerAlertText = if (s.inWarpBubble) "WARP BLOCKED BY INTERDICTION BUBBLE!" else "WARP SCRAMBLED BY TACKLER!",
+                        logs = appendLog(s.logs, "Warp aborted! Enemy tackle/interdiction collapsed warp alignment!", 0xFFEF4444)
+                    )
+                }
+                val alignDur = s.activeShip.alignTimeSec.coerceIn(1.6f, 6.0f)
+                val nextAlign = s.alignProgress + dt / alignDur
+                val targetSpeed = maxSpeed * 0.78f
+                val nextSpd = lerp(s.shipSpeedMs, targetSpeed, dt * 2.2f)
+                val nextYaw = lerpAngle(s.shipYaw, atan2(0f - s.shipX, -20f - s.shipZ), dt * 2.5f)
+                val move = (nextSpd / 100f) * dt
+                val nx = s.shipX + sin(nextYaw) * move
+                val nz = s.shipZ + cos(nextYaw) * move
+                if (nextAlign >= 1f) {
+                    return@update s.copy(
+                        flightMode = FlightMode.WARPING,
+                        alignProgress = 1f,
+                        warpProgress = 0f,
+                        warpCurrentSpeedAu = 0.5f,
+                        shipX = nx, shipZ = nz, shipYaw = nextYaw,
+                        shipSpeedMs = s.activeShip.warpSpeedAu * 1_000_000f * 0.25f,
+                        gateCloakRemainingSec = 0f,
+                        isInCitadelTether = false,
+                        dangerAlertText = null,
+                        logs = appendLog(s.logs, "Warp drive engaged -> ${s.warpTargetSiteName ?: "Destination"}!", 0xFF38BDF8)
+                    )
+                }
+                return@update s.copy(
+                    alignProgress = nextAlign,
+                    shipX = nx, shipZ = nz, shipYaw = nextYaw,
+                    shipSpeedMs = nextSpd,
+                    gateCloakRemainingSec = 0f
+                )
+            }
+
+            // Stage 2: WARPING in-system (realistic AU distance scaling: 3.8s to 12.5s)
             if (s.flightMode == FlightMode.WARPING) {
-                val warpStep = dt * (0.28f + s.activeShip.warpSpeedAu * 0.04f)
-                val nextProg = s.warpProgress + warpStep
+                val totalAu = s.warpDistanceTotalAu.coerceAtLeast(2.0f)
+                val totalSec = ((totalAu / s.activeShip.warpSpeedAu.coerceAtLeast(2.0f)) * 2.1f + 2.4f).coerceIn(3.8f, 12.5f)
+                val nextProg = (s.warpProgress + dt / totalSec).coerceAtMost(1f)
+                val bellCurve = sin(nextProg * PI.toFloat()).coerceAtLeast(0.15f)
+                val curAuPerSec = s.activeShip.warpSpeedAu * bellCurve
+                val remAu = (totalAu * (1f - nextProg)).coerceAtLeast(0f)
                 if (nextProg >= 1f) {
                     val dest = pendingWarpSite
                     pendingWarpSite = null
                     return@update arriveAtSite(s, dest)
                 }
-                return@update s.copy(warpProgress = nextProg, shipSpeedMs = 9999f)
+                return@update s.copy(
+                    warpProgress = nextProg,
+                    warpDistanceRemainingAu = remAu,
+                    warpCurrentSpeedAu = curAuPerSec,
+                    shipSpeedMs = curAuPerSec * 1_000_000f,
+                    isInCitadelTether = false
+                )
+            }
+
+            // Stage 3: STARGATE HYPERSPACE JUMPING (3.2s transit)
+            if (s.flightMode == FlightMode.JUMPING) {
+                val nextJump = (s.jumpProgress + dt / 3.2f).coerceAtMost(1f)
+                if (nextJump >= 1f) {
+                    val destId = pendingJumpSystemId
+                    pendingJumpSystemId = null
+                    return@update arriveThroughStargate(s, destId)
+                }
+                return@update s.copy(
+                    jumpProgress = nextJump,
+                    shipSpeedMs = 0f,
+                    isInCitadelTether = false
+                )
             }
 
             // Capacitor recharge (EVE peak-recharge curve around 25-30% cap)
@@ -216,12 +334,6 @@ class GameEngine(private val saveManager: SaveManager) {
             var nextShield = (s.shield + shieldRegen).coerceAtMost(s.maxShield)
             var nextArmor = s.armor
             var nextHull = s.hull
-
-            // Check afterburner boost
-            val abActive = s.modules.any { m ->
-                m.active && GameCatalog.moduleById[m.moduleId]?.category == ModuleCategory.AFTERBURNER
-            }
-            val maxSpeed = s.activeShip.maxSpeedMs * (if (abActive) 1.75f else 1f)
 
             // Ship movement (approach / orbit / keep at range)
             var shipX = s.shipX
@@ -570,15 +682,54 @@ class GameEngine(private val saveManager: SaveManager) {
                 }
             }
 
-            // Pirate Rats AI (orbit player & fire back)
+            // Check Safe Citadel Tether Sanctuary (< 20 world units of Citadel)
+            val nearbyCitadel = entities.firstOrNull {
+                it.type == EntityType.STATION && hypot(it.x - shipX, it.z - shipZ) <= 20f
+            }
+            val inTether = nearbyCitadel != null
+            if (inTether && nearbyCitadel != null) {
+                nextShield = (nextShield + s.maxShield * 0.18f * dt).coerceAtMost(s.maxShield)
+                nextArmor = (nextArmor + s.maxArmor * 0.18f * dt).coerceAtMost(s.maxArmor)
+                nextCap = (nextCap + s.maxCapacitor * 0.18f * dt).coerceAtMost(s.maxCapacitor)
+                if (tickCounter % 3L == 0L) {
+                    beams.add(
+                        ActiveBeamVfx(
+                            id = "tether_${tickCounter}",
+                            fromX = nearbyCitadel.x, fromY = nearbyCitadel.y, fromZ = nearbyCitadel.z,
+                            toX = shipX, toY = shipY, toZ = shipZ,
+                            r = 0.18f, g = 0.88f, b = 0.72f, width = 2.0f, isMining = true, ttl = 0.35f
+                        )
+                    )
+                }
+            }
+
+            // Friendly Sentry Turrets assist against nearby hostile pirates
+            if (tickCounter % 18L == 0L) {
+                val sentry = entities.firstOrNull { it.type == EntityType.SENTRY_TURRET }
+                val hostile = entities.firstOrNull { it.type == EntityType.PIRATE_RAT }
+                if (sentry != null && hostile != null) {
+                    beams.add(
+                        ActiveBeamVfx(
+                            id = "sentry_${tickCounter}",
+                            fromX = sentry.x, fromY = sentry.y, fromZ = sentry.z,
+                            toX = hostile.x, toY = hostile.y, toZ = hostile.z,
+                            r = 0.25f, g = 0.75f, b = 1.0f, width = 1.8f, isMining = false, ttl = 0.25f
+                        )
+                    )
+                    applyDamageToRat(entities, hostile.id, 110f, explosions, lockedIds)
+                }
+            }
+
+            // Pirate Rats AI (orbit player, scramble, & fire back — held back by Gate Cloak or Citadel Tether!)
             var shipDestroyed = false
+            var scramTotal = 0
             for (i in entities.indices) {
                 val e = entities[i]
                 if (e.type != EntityType.PIRATE_RAT) continue
                 val dx = shipX - e.x
                 val dz = shipZ - e.z
                 val dist = hypot(dx, dz).coerceAtLeast(0.1f)
-                val orbitDist = 6.5f
+                val orbitDist = if (e.scramStrength > 0) 5.5f else 6.8f
                 val tx = -dz / dist
                 val tz = dx / dist
                 val rx = dx / dist
@@ -588,6 +739,12 @@ class GameEngine(private val saveManager: SaveManager) {
                 val nx = e.x + (tx + rx * pull) * move
                 val nz = e.z + (tz + rz * pull) * move
                 entities[i] = e.copy(x = nx, z = nz)
+
+                if (isCloaked || inTether) continue
+
+                if (e.scramStrength > 0 && dist <= 10.5f) {
+                    scramTotal += e.scramStrength
+                }
 
                 // Pirate attacks player
                 val distKm = dist * 1.6f
@@ -623,6 +780,24 @@ class GameEngine(private val saveManager: SaveManager) {
                 }
             }
 
+            // Collapse Interdiction Warp Bubbles once all hostiles on grid are cleared
+            val anyRatsLeft = entities.any { it.type == EntityType.PIRATE_RAT }
+            if (!anyRatsLeft && entities.any { it.type == EntityType.WARP_BUBBLE }) {
+                entities.removeAll { it.type == EntityType.WARP_BUBBLE }
+                logs = appendLog(logs, "Hostiles cleared — Warp Disruption Bubble collapsed!", 0xFF22C55E)
+            }
+
+            val inBubble = !inTether && entities.any { e ->
+                e.type == EntityType.WARP_BUBBLE && hypot(shipX - e.x, shipZ - e.z) <= e.bubbleRadius
+            }
+
+            val alertMsg = when {
+                isCloaked && anyRatsLeft -> "GATECAMP! Cloak ${cloakSec.toInt() + 1}s — Crash gate or engage MWD!"
+                inBubble -> "INTERDICTION BUBBLE! Burn past perimeter or crash gate!"
+                scramTotal > s.playerWarpStability() -> "WARP SCRAMBLED ($scramTotal vs ${s.playerWarpStability()} stab)! Destroy tackler!"
+                else -> null
+            }
+
             if (shipDestroyed) {
                 return@update handlePodEscape(s, logs)
             }
@@ -647,6 +822,11 @@ class GameEngine(private val saveManager: SaveManager) {
                 lockedEntityIds = lockedIds,
                 selectedEntityId = selectedId,
                 conqueredSystems = conqueredSystems,
+                gateCloakRemainingSec = cloakSec,
+                isInCitadelTether = inTether,
+                warpScrambleStrength = scramTotal,
+                inWarpBubble = inBubble,
+                dangerAlertText = alertMsg,
                 wealth = wealth,
                 logs = logs
             )
@@ -721,16 +901,20 @@ class GameEngine(private val saveManager: SaveManager) {
 
     private fun handlePodEscape(s: GameState, logs: List<CombatLogEntry>): GameState {
         val penalty = (s.credits * 0.05).toLong().coerceAtMost(50_000L)
-        val home = GalaxyMap.systemById["helios_prime"]!!
+        val home = GalaxyMap.systemById[s.homeCitadelSystemId] ?: GalaxyMap.systemById["helios_prime"]!!
         val sites = generateSitesForSystem(home, s.conqueredSystems[home.id])
         val station = sites.first { it.type == WarpSiteType.STATION }
+        pendingWarpSite = null
+        pendingJumpSystemId = null
+        pendingAutoJumpAfterWarp = null
+        pendingAutoDockOnWarp = false
         return s.copy(
             credits = (s.credits - penalty).coerceAtLeast(0L),
             currentSystemId = home.id,
             currentSiteId = station.id,
             currentSiteName = station.name,
             warpSites = sites,
-            entities = generateEntitiesForSite(home, station, null),
+            entities = generateEntitiesForSite(home, station, s.conqueredSystems[home.id]),
             flightMode = FlightMode.DOCKED,
             shield = s.maxShield,
             armor = s.maxArmor,
@@ -740,10 +924,21 @@ class GameEngine(private val saveManager: SaveManager) {
             lootHold = emptyMap(),
             lockedEntityIds = emptyList(),
             selectedEntityId = null,
+            autopilotRoute = emptyList(),
+            autopilotActive = false,
+            gateCloakRemainingSec = 0f,
+            warpScrambleStrength = 0,
+            inWarpBubble = false,
+            dangerAlertText = null,
+            isInCitadelTether = true,
             modules = s.modules.map { it.copy(active = false, cycleProgress = 0f) },
             activeOverlay = ActiveOverlay.STATION,
-            logs = appendLog(logs, "Hull breached! Escape pod returned to Helios Prime (recovery fee: ${formatCr(penalty)}).", 0xFFEF4444)
+            logs = appendLog(logs, "Hull breached! Escape pod returned to ${station.name} (recovery fee: ${formatCr(penalty)}).", 0xFFEF4444)
         )
+    }
+
+    private fun isWarpDisrupted(s: GameState): Boolean {
+        return !s.isInCitadelTether && (s.warpScrambleStrength > s.playerWarpStability() || s.inWarpBubble)
     }
 
     // === USER ACTIONS ===
@@ -763,21 +958,35 @@ class GameEngine(private val saveManager: SaveManager) {
                 } else {
                     s.lockedEntityIds + entityId
                 }
-                s.copy(lockedEntityIds = next, selectedEntityId = entityId)
+                s.copy(lockedEntityIds = next, selectedEntityId = entityId, gateCloakRemainingSec = 0f)
             }
         }
     }
 
     fun setFlightMode(mode: FlightMode) {
         _state.update { s ->
-            if (s.flightMode == FlightMode.DOCKED || s.flightMode == FlightMode.WARPING) return@update s
-            s.copy(flightMode = mode)
+            if (s.flightMode == FlightMode.DOCKED || s.flightMode == FlightMode.WARPING || s.flightMode == FlightMode.JUMPING) {
+                return@update s
+            }
+            if (s.flightMode == FlightMode.ALIGNING && mode != FlightMode.ALIGNING) {
+                pendingWarpSite = null
+                pendingAutoJumpAfterWarp = null
+                pendingAutoDockOnWarp = false
+            }
+            val nextCloak = if (mode == FlightMode.IDLE) s.gateCloakRemainingSec else 0f
+            s.copy(
+                flightMode = mode,
+                alignProgress = 0f,
+                warpTargetSiteName = null,
+                autoDockOnArrival = false,
+                gateCloakRemainingSec = nextCloak
+            )
         }
     }
 
     fun toggleModule(slotIndex: Int) {
         _state.update { s ->
-            if (s.flightMode == FlightMode.DOCKED || s.flightMode == FlightMode.WARPING) return@update s
+            if (s.flightMode == FlightMode.DOCKED || s.flightMode == FlightMode.WARPING || s.flightMode == FlightMode.JUMPING) return@update s
             val mod = s.modules.getOrNull(slotIndex) ?: return@update s
             val def = GameCatalog.moduleById[mod.moduleId] ?: return@update s
             if (def.cycleSeconds <= 0f) return@update s // Passive module
@@ -818,7 +1027,7 @@ class GameEngine(private val saveManager: SaveManager) {
             val nextMods = s.modules.mapIndexed { i, m ->
                 if (i == slotIndex) m.copy(active = turningOn, cycleProgress = 0f, targetEntityId = targetId) else m
             }
-            s.copy(modules = nextMods, lockedEntityIds = locked, selectedEntityId = selected)
+            s.copy(modules = nextMods, lockedEntityIds = locked, selectedEntityId = selected, gateCloakRemainingSec = 0f)
         }
     }
 
@@ -830,6 +1039,7 @@ class GameEngine(private val saveManager: SaveManager) {
             val next = !s.dronesDeployed
             s.copy(
                 dronesDeployed = next,
+                gateCloakRemainingSec = 0f,
                 logs = appendLog(s.logs, if (next) "Launched ${s.activeShip.droneBandwidth} combat drones." else "Recalled drones to bay.", 0xFF38BDF8)
             )
         }
@@ -837,7 +1047,7 @@ class GameEngine(private val saveManager: SaveManager) {
 
     fun triggerSystemScan() {
         _state.update { s ->
-            if (s.flightMode == FlightMode.DOCKED || s.flightMode == FlightMode.WARPING || s.scanWaveProgress >= 0f) return@update s
+            if (s.flightMode == FlightMode.DOCKED || s.flightMode == FlightMode.WARPING || s.flightMode == FlightMode.JUMPING || s.scanWaveProgress >= 0f) return@update s
             s.copy(
                 scanWaveProgress = 0.01f,
                 logs = appendLog(s.logs, "Scanning ${s.currentSystem.name} for hidden stashes & moons...", 0xFF38BDF8)
@@ -952,7 +1162,7 @@ class GameEngine(private val saveManager: SaveManager) {
                 EntityType.STATION -> dockAtStation(s)
                 EntityType.STARGATE -> {
                     val destId = entity.targetSystemId ?: return@update s
-                    jumpToSystemInternal(s, destId)
+                    initiateGateJump(s, destId)
                 }
                 EntityType.MOON_NODE -> {
                     s.copy(activeOverlay = ActiveOverlay.MOONS)
@@ -964,23 +1174,79 @@ class GameEngine(private val saveManager: SaveManager) {
 
     fun warpToSite(siteId: String) {
         _state.update { s ->
+            if (s.flightMode == FlightMode.WARPING || s.flightMode == FlightMode.JUMPING) return@update s
             val site = s.warpSites.firstOrNull { it.id == siteId } ?: return@update s
-            if (site.type == WarpSiteType.STATION && s.currentSiteId == site.id) {
-                return@update dockAtStation(s)
+
+            // If docked, undock into Citadel tether first before initiating warp
+            val baseState = if (s.flightMode == FlightMode.DOCKED) {
+                val citadelSite = s.warpSites.firstOrNull { it.type == WarpSiteType.STATION } ?: s.warpSites.first()
+                s.copy(
+                    flightMode = FlightMode.IDLE,
+                    currentSiteId = citadelSite.id,
+                    currentSiteName = citadelSite.name,
+                    entities = generateEntitiesForSite(s.currentSystem, citadelSite, s.conqueredSystems[s.currentSystemId]),
+                    shipX = 0f, shipY = 0f, shipZ = 3.5f,
+                    isInCitadelTether = true,
+                    activeOverlay = ActiveOverlay.NONE
+                )
+            } else s
+
+            if (site.type == WarpSiteType.STATION && baseState.currentSiteId == site.id) {
+                return@update dockAtStation(baseState)
             }
-            if (site.type == WarpSiteType.STARGATE && site.targetSystemId != null) {
-                return@update jumpToSystemInternal(s, site.targetSystemId)
+
+            if (site.type == WarpSiteType.STARGATE && baseState.currentSiteId == site.id && site.targetSystemId != null) {
+                // Crashing/jumping through the Stargate works even while scrambled/bubbled!
+                return@update initiateGateJump(baseState, site.targetSystemId)
             }
+
+            if (isWarpDisrupted(baseState)) {
+                return@update baseState.copy(
+                    logs = appendLog(
+                        baseState.logs,
+                        if (baseState.inWarpBubble) "Warp Drive Disrupted! Burn outside Interdiction Bubble or crash the Stargate!"
+                        else "Warp Scrambled (${baseState.warpScrambleStrength} vs ${baseState.playerWarpStability()} stab)! Destroy tacklers first!",
+                        0xFFEF4444
+                    )
+                )
+            }
+
             pendingWarpSite = site
-            s.copy(
-                flightMode = FlightMode.WARPING,
+            pendingAutoJumpAfterWarp = if (site.type == WarpSiteType.STARGATE) site.targetSystemId else null
+            pendingAutoDockOnWarp = (site.type == WarpSiteType.STATION)
+
+            baseState.copy(
+                flightMode = FlightMode.ALIGNING,
+                alignProgress = 0f,
                 warpProgress = 0f,
+                warpDistanceTotalAu = site.distanceAu,
+                warpDistanceRemainingAu = site.distanceAu,
                 warpTargetSiteName = site.name,
+                autoDockOnArrival = (site.type == WarpSiteType.STATION),
                 activeOverlay = ActiveOverlay.NONE,
                 lockedEntityIds = emptyList(),
                 selectedEntityId = null,
-                modules = s.modules.map { it.copy(active = false, cycleProgress = 0f, targetEntityId = null) },
-                logs = appendLog(s.logs, "Warp drive active -> ${site.name} (${String.format("%.1f", site.distanceAu)} AU)", 0xFF38BDF8)
+                gateCloakRemainingSec = 0f,
+                dangerAlertText = null,
+                modules = baseState.modules.map { it.copy(active = false, cycleProgress = 0f, targetEntityId = null) },
+                logs = appendLog(baseState.logs, "Aligning for warp -> ${site.name} (${String.format("%.1f", site.distanceAu)} AU)", 0xFFFAAD3F)
+            )
+        }
+    }
+
+    fun cancelWarp() {
+        _state.update { s ->
+            if (s.flightMode != FlightMode.ALIGNING) return@update s
+            pendingWarpSite = null
+            pendingAutoJumpAfterWarp = null
+            pendingAutoDockOnWarp = false
+            s.copy(
+                flightMode = FlightMode.IDLE,
+                alignProgress = 0f,
+                warpTargetSiteName = null,
+                autoDockOnArrival = false,
+                autopilotActive = false,
+                logs = appendLog(s.logs, "Warp alignment cancelled.", 0xFFA1A1AA)
             )
         }
     }
@@ -988,26 +1254,140 @@ class GameEngine(private val saveManager: SaveManager) {
     private fun arriveAtSite(s: GameState, dest: WarpSite?): GameState {
         val site = dest ?: s.warpSites.first()
         val entities = generateEntitiesForSite(s.currentSystem, site, s.conqueredSystems[s.currentSystemId])
-        return s.copy(
+        val arrived = s.copy(
             currentSiteId = site.id,
             currentSiteName = site.name,
             entities = entities,
             flightMode = FlightMode.IDLE,
-            shipX = 0f, shipY = 0f, shipZ = 0f, shipSpeedMs = 0f,
+            shipX = 0f, shipY = 0f, shipZ = 3.5f, shipSpeedMs = 0f,
+            alignProgress = 0f,
             warpProgress = 0f,
+            warpDistanceRemainingAu = 0f,
+            warpCurrentSpeedAu = 0f,
             warpTargetSiteName = null,
+            autoDockOnArrival = false,
+            isInCitadelTether = (site.type == WarpSiteType.STATION),
             selectedEntityId = entities.firstOrNull()?.id,
             logs = appendLog(s.logs, "Arrived at ${site.name}.", 0xFFF4F4F5)
+        )
+
+        val shouldAutoDock = pendingAutoDockOnWarp || s.autoDockOnArrival
+        pendingAutoDockOnWarp = false
+        if (shouldAutoDock && site.type == WarpSiteType.STATION) {
+            return dockAtStation(arrived)
+        }
+
+        val jumpDest = pendingAutoJumpAfterWarp
+        pendingAutoJumpAfterWarp = null
+        if (jumpDest != null && site.type == WarpSiteType.STARGATE) {
+            return initiateGateJump(arrived, jumpDest)
+        }
+        return arrived
+    }
+
+    private fun initiateGateJump(s: GameState, targetSystemId: String): GameState {
+        val destSys = GalaxyMap.systemById[targetSystemId] ?: return s
+        pendingJumpSystemId = targetSystemId
+        return s.copy(
+            flightMode = FlightMode.JUMPING,
+            jumpProgress = 0f,
+            jumpTargetSystemName = destSys.name,
+            activeOverlay = ActiveOverlay.NONE,
+            lockedEntityIds = emptyList(),
+            selectedEntityId = null,
+            gateCloakRemainingSec = 0f,
+            warpScrambleStrength = 0,
+            inWarpBubble = false,
+            dangerAlertText = null,
+            modules = s.modules.map { it.copy(active = false, cycleProgress = 0f, targetEntityId = null) },
+            logs = appendLog(s.logs, "Activating Stargate -> ${destSys.name} (${formatSec(destSys.security)})...", 0xFF38BDF8)
+        )
+    }
+
+    private fun arriveThroughStargate(s: GameState, targetSystemId: String?): GameState {
+        val nextId = targetSystemId ?: return s.copy(flightMode = FlightMode.IDLE)
+        val prevSystemId = s.currentSystemId
+        val nextSys = GalaxyMap.systemById[nextId] ?: return s.copy(flightMode = FlightMode.IDLE)
+        val sov = s.conqueredSystems[nextSys.id]
+        val sites = generateSitesForSystem(nextSys, sov)
+        // Arrive at the return Stargate facing into the new system!
+        val arrivalGate = sites.firstOrNull { it.type == WarpSiteType.STARGATE && it.targetSystemId == prevSystemId }
+            ?: sites.firstOrNull { it.type == WarpSiteType.STARGATE }
+            ?: sites.first()
+        val entities = generateEntitiesForSite(nextSys, arrivalGate, sov, isGateArrival = true)
+        val hasCamp = entities.any { it.type == EntityType.PIRATE_RAT }
+        val hasBubble = entities.any { it.type == EntityType.WARP_BUBBLE }
+        val remainingRoute = if (s.autopilotRoute.firstOrNull() == nextSys.id) s.autopilotRoute.drop(1) else s.autopilotRoute
+        val nextAutopilot = if (hasCamp || hasBubble || remainingRoute.isEmpty()) false else s.autopilotActive
+
+        val arrivalLog = when {
+            hasBubble -> "DANGER! Arrived in ${nextSys.name} (${formatSec(nextSys.security)}) inside an INTERDICTION BUBBLE! 6s Gate Cloak active!"
+            hasCamp -> "WARNING! Pirate Gatecamp at ${nextSys.name} (${formatSec(nextSys.security)})! 6s Gate Cloak active!"
+            else -> "Jumped to ${nextSys.name} (${formatSec(nextSys.security)} ${nextSys.securityBand.label}). 6s Gate Cloak active."
+        }
+
+        return s.copy(
+            currentSystemId = nextSys.id,
+            currentSiteId = arrivalGate.id,
+            currentSiteName = arrivalGate.name,
+            warpSites = sites,
+            entities = entities,
+            flightMode = FlightMode.IDLE,
+            shipX = 0f, shipY = 0f, shipZ = -3.0f, shipSpeedMs = 0f,
+            jumpProgress = 0f,
+            jumpTargetSystemName = null,
+            autopilotRoute = remainingRoute,
+            autopilotActive = nextAutopilot,
+            gateCloakRemainingSec = 6.0f,
+            isInCitadelTether = false,
+            lockedEntityIds = emptyList(),
+            selectedEntityId = entities.firstOrNull { it.type == EntityType.PIRATE_RAT }?.id ?: entities.firstOrNull()?.id,
+            dangerAlertText = if (hasBubble) "INTERDICTION BUBBLE! Cloak 6s" else if (hasCamp) "GATECAMP DETECTED! Cloak 6s" else null,
+            logs = appendLog(s.logs, arrivalLog, if (hasCamp || hasBubble) 0xFFEF4444 else nextSys.securityBand.colorHex)
         )
     }
 
     fun dockAtCurrentStation() {
         _state.update { s ->
-            val hasDock = s.currentSystem.hasStation || s.conqueredSystems[s.currentSystemId]?.hasOutpost == true
-            if (!hasDock) {
-                return@update s.copy(logs = appendLog(s.logs, "No station in ${s.currentSystem.name}. Jump to a station system or build a Null-Sec Outpost.", 0xFFFAAD3F))
+            if (s.flightMode == FlightMode.DOCKED) {
+                return@update s.copy(activeOverlay = ActiveOverlay.STATION)
             }
-            dockAtStation(s)
+            val citadelSite = s.warpSites.firstOrNull { it.type == WarpSiteType.STATION }
+                ?: return@update s
+            if (s.currentSiteId == citadelSite.id) {
+                return@update dockAtStation(s)
+            }
+            if (s.flightMode == FlightMode.WARPING || s.flightMode == FlightMode.JUMPING) {
+                return@update s
+            }
+            if (isWarpDisrupted(s)) {
+                return@update s.copy(
+                    logs = appendLog(
+                        s.logs,
+                        if (s.inWarpBubble) "Warp Drive Disrupted! Escape Interdiction Bubble before docking!"
+                        else "Warp Scrambled! Destroy tacklers before warping to Citadel!",
+                        0xFFEF4444
+                    )
+                )
+            }
+            pendingWarpSite = citadelSite
+            pendingAutoJumpAfterWarp = null
+            pendingAutoDockOnWarp = true
+            s.copy(
+                flightMode = FlightMode.ALIGNING,
+                alignProgress = 0f,
+                warpProgress = 0f,
+                warpDistanceTotalAu = citadelSite.distanceAu,
+                warpDistanceRemainingAu = citadelSite.distanceAu,
+                warpTargetSiteName = citadelSite.name,
+                autoDockOnArrival = true,
+                activeOverlay = ActiveOverlay.NONE,
+                lockedEntityIds = emptyList(),
+                selectedEntityId = null,
+                gateCloakRemainingSec = 0f,
+                modules = s.modules.map { it.copy(active = false, cycleProgress = 0f, targetEntityId = null) },
+                logs = appendLog(s.logs, "Aligning to ${citadelSite.name} for docking (${String.format("%.1f", citadelSite.distanceAu)} AU)...", 0xFF22C55E)
+            )
         }
     }
 
@@ -1020,10 +1400,13 @@ class GameEngine(private val saveManager: SaveManager) {
         val nextHangarLoot = s.hangarLoot.toMutableMap()
         s.lootHold.forEach { (k, v) -> nextHangarLoot[k] = (nextHangarLoot[k] ?: 0) + v }
 
-        val stationName = s.currentSystem.stationName ?: "${s.currentSystem.name} Sovereign Outpost"
+        val stationName = s.currentSystem.stationName ?: "${s.currentSystem.name} Sanctuary Citadel"
+        val citadelSite = s.warpSites.firstOrNull { it.type == WarpSiteType.STATION }
         return s.copy(
             flightMode = FlightMode.DOCKED,
+            currentSiteId = citadelSite?.id ?: "station_${s.currentSystemId}",
             currentSiteName = stationName,
+            entities = if (citadelSite != null) generateEntitiesForSite(s.currentSystem, citadelSite, s.conqueredSystems[s.currentSystemId]) else s.entities,
             shield = s.maxShield,
             armor = s.maxArmor,
             hull = s.maxHull,
@@ -1037,24 +1420,40 @@ class GameEngine(private val saveManager: SaveManager) {
             lockedEntityIds = emptyList(),
             selectedEntityId = null,
             dronesDeployed = false,
+            autoDockOnArrival = false,
+            isInCitadelTether = true,
+            warpScrambleStrength = 0,
+            inWarpBubble = false,
+            dangerAlertText = null,
             modules = s.modules.map { it.copy(active = false, cycleProgress = 0f, targetEntityId = null) },
             activeOverlay = ActiveOverlay.STATION,
-            logs = appendLog(s.logs, "Docked at $stationName. Ship repaired & cargo moved to Hangar.", 0xFF22C55E)
+            logs = appendLog(s.logs, "Docked inside $stationName. Ship repaired & cargo stored in Citadel Hangar.", 0xFF22C55E)
         )
     }
 
     fun undock() {
         _state.update { s ->
-            val belt = s.warpSites.firstOrNull { it.type == WarpSiteType.ASTEROID_BELT } ?: s.warpSites.first()
-            val entities = generateEntitiesForSite(s.currentSystem, belt, s.conqueredSystems[s.currentSystemId])
+            val citadelSite = s.warpSites.firstOrNull { it.type == WarpSiteType.STATION } ?: s.warpSites.first()
+            val entities = generateEntitiesForSite(s.currentSystem, citadelSite, s.conqueredSystems[s.currentSystemId])
             s.copy(
                 flightMode = FlightMode.IDLE,
-                currentSiteId = belt.id,
-                currentSiteName = belt.name,
+                currentSiteId = citadelSite.id,
+                currentSiteName = citadelSite.name,
                 entities = entities,
-                shipX = 0f, shipY = 0f, shipZ = 0f,
+                shipX = 0f, shipY = 0f, shipZ = 3.5f, shipYaw = 0f, shipSpeedMs = 0f,
+                isInCitadelTether = true,
                 activeOverlay = ActiveOverlay.NONE,
-                logs = appendLog(s.logs, "Undocked into ${s.currentSystem.name} — warped to ${belt.name}.", 0xFF38BDF8)
+                logs = appendLog(s.logs, "Undocked into ${citadelSite.name} Safe Tether Zone.", 0xFF22C55E)
+            )
+        }
+    }
+
+    fun setHomeCitadel() {
+        _state.update { s ->
+            val citadelName = s.currentSystem.stationName ?: "${s.currentSystem.name} Citadel"
+            s.copy(
+                homeCitadelSystemId = s.currentSystemId,
+                logs = appendLog(s.logs, "Home Clone bound to $citadelName (${s.currentSystem.name}).", 0xFF22C55E)
             )
         }
     }
@@ -1066,7 +1465,50 @@ class GameEngine(private val saveManager: SaveManager) {
             val targetName = GalaxyMap.systemById[targetSystemId]?.name ?: targetSystemId
             s.copy(
                 autopilotRoute = route,
-                logs = appendLog(s.logs, "Autopilot set to $targetName (${route.size} jumps).", 0xFFFAAD3F)
+                autopilotActive = false,
+                logs = appendLog(s.logs, "Route plotted to $targetName (${route.size} jumps). Tap WARP GATE or AUTO to travel.", 0xFFFAAD3F)
+            )
+        }
+    }
+
+    fun toggleAutopilot() {
+        _state.update { s ->
+            if (s.autopilotRoute.isEmpty()) return@update s
+            val next = !s.autopilotActive
+            if (next && s.flightMode == FlightMode.IDLE) {
+                val nextId = s.autopilotRoute.first()
+                val gateSite = s.warpSites.firstOrNull { it.type == WarpSiteType.STARGATE && it.targetSystemId == nextId }
+                if (gateSite != null && !isWarpDisrupted(s)) {
+                    pendingWarpSite = gateSite
+                    pendingAutoJumpAfterWarp = nextId
+                    pendingAutoDockOnWarp = false
+                    return@update s.copy(
+                        autopilotActive = true,
+                        flightMode = FlightMode.ALIGNING,
+                        alignProgress = 0f,
+                        warpProgress = 0f,
+                        warpDistanceTotalAu = gateSite.distanceAu,
+                        warpDistanceRemainingAu = gateSite.distanceAu,
+                        warpTargetSiteName = gateSite.name,
+                        gateCloakRemainingSec = 0f,
+                        activeOverlay = ActiveOverlay.NONE,
+                        logs = appendLog(s.logs, "Autopilot engaged! Aligning -> ${gateSite.name}", 0xFFFAAD3F)
+                    )
+                }
+            }
+            s.copy(
+                autopilotActive = next,
+                logs = appendLog(s.logs, if (next) "Autopilot engaged." else "Autopilot paused.", 0xFFFAAD3F)
+            )
+        }
+    }
+
+    fun cancelAutopilot() {
+        _state.update { s ->
+            s.copy(
+                autopilotRoute = emptyList(),
+                autopilotActive = false,
+                logs = appendLog(s.logs, "Autopilot route cleared.", 0xFFA1A1AA)
             )
         }
     }
@@ -1074,47 +1516,105 @@ class GameEngine(private val saveManager: SaveManager) {
     fun jumpNextAutopilotHop() {
         _state.update { s ->
             val nextId = s.autopilotRoute.firstOrNull() ?: return@update s
-            jumpToSystemInternal(s, nextId).copy(autopilotRoute = s.autopilotRoute.drop(1))
+            val gateSite = s.warpSites.firstOrNull { it.type == WarpSiteType.STARGATE && it.targetSystemId == nextId }
+                ?: return@update s
+            if (s.flightMode == FlightMode.WARPING || s.flightMode == FlightMode.JUMPING) return@update s
+
+            val baseState = if (s.flightMode == FlightMode.DOCKED) {
+                val citadelSite = s.warpSites.firstOrNull { it.type == WarpSiteType.STATION } ?: s.warpSites.first()
+                s.copy(
+                    flightMode = FlightMode.IDLE,
+                    currentSiteId = citadelSite.id,
+                    currentSiteName = citadelSite.name,
+                    entities = generateEntitiesForSite(s.currentSystem, citadelSite, s.conqueredSystems[s.currentSystemId]),
+                    shipX = 0f, shipY = 0f, shipZ = 3.5f,
+                    isInCitadelTether = true,
+                    activeOverlay = ActiveOverlay.NONE
+                )
+            } else s
+
+            if (baseState.currentSiteId == gateSite.id) {
+                return@update initiateGateJump(baseState, nextId)
+            }
+            if (isWarpDisrupted(baseState)) {
+                return@update baseState.copy(
+                    logs = appendLog(baseState.logs, "Warp Disrupted! Break tackle or escape bubble to reach Stargate!", 0xFFEF4444)
+                )
+            }
+            pendingWarpSite = gateSite
+            pendingAutoJumpAfterWarp = nextId
+            pendingAutoDockOnWarp = false
+            baseState.copy(
+                flightMode = FlightMode.ALIGNING,
+                alignProgress = 0f,
+                warpProgress = 0f,
+                warpDistanceTotalAu = gateSite.distanceAu,
+                warpDistanceRemainingAu = gateSite.distanceAu,
+                warpTargetSiteName = gateSite.name,
+                activeOverlay = ActiveOverlay.NONE,
+                gateCloakRemainingSec = 0f,
+                logs = appendLog(baseState.logs, "Aligning -> ${gateSite.name} (${String.format("%.1f", gateSite.distanceAu)} AU)", 0xFF38BDF8)
+            )
         }
     }
 
     fun jumpToSystem(targetSystemId: String) {
         _state.update { s ->
-            if (targetSystemId !in s.currentSystem.connections) {
-                val route = GalaxyMap.findRoute(s.currentSystemId, targetSystemId)
-                if (route.isEmpty()) return@update s
-                return@update s.copy(
+            if (s.flightMode == FlightMode.WARPING || s.flightMode == FlightMode.JUMPING) return@update s
+            val route = if (targetSystemId in s.currentSystem.connections) {
+                listOf(targetSystemId)
+            } else {
+                GalaxyMap.findRoute(s.currentSystemId, targetSystemId)
+            }
+            if (route.isEmpty()) return@update s
+            val nextId = route.first()
+            val gateSite = s.warpSites.firstOrNull { it.type == WarpSiteType.STARGATE && it.targetSystemId == nextId }
+                ?: return@update s
+
+            val baseState = if (s.flightMode == FlightMode.DOCKED) {
+                val citadelSite = s.warpSites.firstOrNull { it.type == WarpSiteType.STATION } ?: s.warpSites.first()
+                s.copy(
+                    flightMode = FlightMode.IDLE,
+                    currentSiteId = citadelSite.id,
+                    currentSiteName = citadelSite.name,
+                    entities = generateEntitiesForSite(s.currentSystem, citadelSite, s.conqueredSystems[s.currentSystemId]),
+                    shipX = 0f, shipY = 0f, shipZ = 3.5f,
+                    isInCitadelTether = true,
+                    activeOverlay = ActiveOverlay.NONE
+                )
+            } else s
+
+            if (baseState.currentSiteId == gateSite.id) {
+                return@update initiateGateJump(baseState.copy(autopilotRoute = route, autopilotActive = route.size > 1), nextId)
+            }
+            if (isWarpDisrupted(baseState)) {
+                return@update baseState.copy(
                     autopilotRoute = route,
-                    logs = appendLog(s.logs, "Route plotted (${route.size} jumps). Tap JUMP NEXT to travel.", 0xFFFAAD3F)
+                    logs = appendLog(baseState.logs, "Route plotted, but Warp Drive is disrupted! Clear tackle/bubble first!", 0xFFEF4444)
                 )
             }
-            jumpToSystemInternal(s, targetSystemId)
-        }
-    }
 
-    private fun jumpToSystemInternal(s: GameState, targetSystemId: String): GameState {
-        val nextSys = GalaxyMap.systemById[targetSystemId] ?: return s
-        val sites = generateSitesForSystem(nextSys, s.conqueredSystems[nextSys.id])
-        val arrivalSite = sites.firstOrNull { it.type == WarpSiteType.ASTEROID_BELT } ?: sites.first()
-        val entities = generateEntitiesForSite(nextSys, arrivalSite, s.conqueredSystems[nextSys.id])
-        return s.copy(
-            currentSystemId = nextSys.id,
-            currentSiteId = arrivalSite.id,
-            currentSiteName = arrivalSite.name,
-            warpSites = sites,
-            entities = entities,
-            flightMode = FlightMode.IDLE,
-            shipX = 0f, shipY = 0f, shipZ = 0f, shipSpeedMs = 0f,
-            lockedEntityIds = emptyList(),
-            selectedEntityId = entities.firstOrNull()?.id,
-            modules = s.modules.map { it.copy(active = false, cycleProgress = 0f, targetEntityId = null) },
-            activeOverlay = ActiveOverlay.NONE,
-            logs = appendLog(
-                s.logs,
-                "Jumped to ${nextSys.name} (${formatSec(nextSys.security)} ${nextSys.securityBand.label}).",
-                nextSys.securityBand.colorHex
+            pendingWarpSite = gateSite
+            pendingAutoJumpAfterWarp = nextId
+            pendingAutoDockOnWarp = false
+            baseState.copy(
+                autopilotRoute = route,
+                autopilotActive = (route.size > 1),
+                flightMode = FlightMode.ALIGNING,
+                alignProgress = 0f,
+                warpProgress = 0f,
+                warpDistanceTotalAu = gateSite.distanceAu,
+                warpDistanceRemainingAu = gateSite.distanceAu,
+                warpTargetSiteName = gateSite.name,
+                activeOverlay = ActiveOverlay.NONE,
+                gateCloakRemainingSec = 0f,
+                logs = appendLog(
+                    baseState.logs,
+                    "Plot ${route.size}j -> Aligning to ${gateSite.name} (${String.format("%.1f", gateSite.distanceAu)} AU)",
+                    0xFFFAAD3F
+                )
             )
-        )
+        }
     }
 
     // === ECONOMY, REFINING, MARKET, SHIPYARD, FITTING ===
@@ -1122,13 +1622,12 @@ class GameEngine(private val saveManager: SaveManager) {
     fun refineAllOres() {
         _state.update { s ->
             if (s.hangarOres.isEmpty()) return@update s
-            val eff = 0.52 + ((s.skillLevels[SkillType.REPROCESSING] ?: 1) - 1) * 0.04
+            val sovOutpostBonus = if (s.conqueredSystems[s.currentSystemId]?.hasOutpost == true) 0.08 else 0.0
+            val eff = 0.52 + ((s.skillLevels[SkillType.REPROCESSING] ?: 1) - 1) * 0.04 + sovOutpostBonus
             val nextMinerals = s.hangarMinerals.toMutableMap()
-            var refinedBatches = 0
             s.hangarOres.forEach { (ore, qty) ->
                 val batches = qty / 100.0
                 if (batches > 0.0) {
-                    refinedBatches++
                     ore.refineYieldPer100.forEach { (min, per100) ->
                         val gained = (batches * per100 * eff).toInt()
                         if (gained > 0) nextMinerals[min] = (nextMinerals[min] ?: 0) + gained
@@ -1138,14 +1637,15 @@ class GameEngine(private val saveManager: SaveManager) {
             s.copy(
                 hangarOres = emptyMap(),
                 hangarMinerals = nextMinerals,
-                logs = appendLog(s.logs, "Refined all ore at ${(eff * 100).toInt()}% efficiency into minerals!", 0xFF22C55E)
+                logs = appendLog(s.logs, "Refined all ore at ${(eff * 100).toInt()}% Citadel efficiency!", 0xFF22C55E)
             )
         }
     }
 
     fun sellAllHangarItems() {
         _state.update { s ->
-            val mult = s.currentSystem.marketPriceMultiplier
+            val sovMarketBonus = if (s.conqueredSystems[s.currentSystemId]?.hasOutpost == true) 0.10 else 0.0
+            val mult = s.currentSystem.marketPriceMultiplier + sovMarketBonus
             val oreCr = s.hangarOres.entries.sumOf { (o, q) -> (o.basePrice * q * mult).toLong() }
             val minCr = s.hangarMinerals.entries.sumOf { (m, q) -> (m.basePrice * q * mult).toLong() }
             val moonCr = s.hangarMoonOres.entries.sumOf { (m, q) -> (m.basePrice * q * mult).toLong() }
@@ -1409,10 +1909,8 @@ class GameEngine(private val saveManager: SaveManager) {
 
     private fun generateSitesForSystem(sys: StarSystemDef, sov: ConqueredSystemState?): List<WarpSite> {
         val list = mutableListOf<WarpSite>()
-        if (sys.hasStation || sov?.hasOutpost == true) {
-            val stName = sys.stationName ?: "${sys.name} Sovereign Outpost"
-            list.add(WarpSite("station_${sys.id}", stName, WarpSiteType.STATION, "Dock, Market, Refine, Shipyard", 1.2f))
-        }
+        val stName = sys.stationName ?: "${sys.name} Citadel"
+        list.add(WarpSite("station_${sys.id}", stName, WarpSiteType.STATION, "Safe Tether • Dock, Market, Refine, Shipyard", 2.2f))
         val oreNames = sys.availableOres().takeLast(3).joinToString(" / ") { it.displayName }
         for (i in 1..sys.beltCount) {
             list.add(
@@ -1498,7 +1996,7 @@ class GameEngine(private val saveManager: SaveManager) {
                     name = "Stargate -> ${dest.name}",
                     type = WarpSiteType.STARGATE,
                     subtitle = "${dest.region} (${formatSec(dest.security)})",
-                    distanceAu = 16.0f + idx * 2.0f,
+                    distanceAu = 18.0f + idx * 3.5f,
                     targetSystemId = destId
                 )
             )
@@ -1506,9 +2004,14 @@ class GameEngine(private val saveManager: SaveManager) {
         return list
     }
 
-    private fun generateEntitiesForSite(sys: StarSystemDef, site: WarpSite, sov: ConqueredSystemState?): List<SpaceEntity> {
+    private fun generateEntitiesForSite(
+        sys: StarSystemDef,
+        site: WarpSite,
+        sov: ConqueredSystemState?,
+        isGateArrival: Boolean = false
+    ): List<SpaceEntity> {
         val list = mutableListOf<SpaceEntity>()
-        val rng = Random(site.id.hashCode() + (System.currentTimeMillis() / 60_000L).toInt())
+        val rng = if (isGateArrival) Random(System.nanoTime()) else Random(site.id.hashCode() + (System.currentTimeMillis() / 60_000L).toInt())
 
         when (site.type) {
             WarpSiteType.STATION -> {
@@ -1517,7 +2020,23 @@ class GameEngine(private val saveManager: SaveManager) {
                         id = "ent_${site.id}",
                         name = site.name,
                         type = EntityType.STATION,
-                        x = 0f, y = 0f, z = -12f, radius = 3.2f
+                        x = 0f, y = 0.5f, z = -12f, radius = 4.2f
+                    )
+                )
+                list.add(
+                    SpaceEntity(
+                        id = "citadel_sentry_l_${sys.id}",
+                        name = "${sys.name} Citadel Defense Turret I",
+                        type = EntityType.SENTRY_TURRET,
+                        x = -8.5f, y = 1.0f, z = -9.5f, radius = 0.85f
+                    )
+                )
+                list.add(
+                    SpaceEntity(
+                        id = "citadel_sentry_r_${sys.id}",
+                        name = "${sys.name} Citadel Defense Turret II",
+                        type = EntityType.SENTRY_TURRET,
+                        x = 8.5f, y = -0.8f, z = -9.5f, radius = 0.85f
                     )
                 )
             }
@@ -1628,48 +2147,113 @@ class GameEngine(private val saveManager: SaveManager) {
                         id = "gate_ent_${site.id}",
                         name = site.name,
                         type = EntityType.STARGATE,
-                        x = 0f, y = 0f, z = -12f, radius = 2.8f,
+                        x = 0f, y = 0.4f, z = -12f, radius = 3.4f,
                         targetSystemId = site.targetSystemId
                     )
                 )
+                when {
+                    sys.security >= 0.5 -> {
+                        // Safe High-Sec Concord gate protection
+                        list.add(SpaceEntity("concord_l_${site.id}", "Concord Gate Sentry I", EntityType.SENTRY_TURRET, -7.2f, 0.8f, -10f, 0.8f))
+                        list.add(SpaceEntity("concord_r_${site.id}", "Concord Gate Sentry II", EntityType.SENTRY_TURRET, 7.2f, -0.5f, -10f, 0.8f))
+                    }
+                    sys.security >= 0.1 -> {
+                        // Low-Sec: ~50% chance of Pirate Gatecamp with Warp Scrambler Tackler
+                        if (rng.nextFloat() < 0.52f) {
+                            list.add(createPirateRat("gate_tackler_${site.id}", 2, -4.5f, -6.5f, rng, isTackler = true, scram = 2))
+                            list.add(createPirateRat("gate_rat1_${site.id}", 3, 5.5f, -8.5f, rng))
+                            if (rng.nextFloat() < 0.5f) {
+                                list.add(createPirateRat("gate_rat2_${site.id}", 3, 0f, -15f, rng))
+                            }
+                        }
+                    }
+                    else -> {
+                        // Null-Sec & Deep Null: high chance of Gatecamp + Warp Interdiction Bubble
+                        val defReduction = (sov?.defenseLevel ?: 0) * 0.25f
+                        val campChance = (if (sys.security <= -0.6) 0.90f else 0.75f) - defReduction
+                        if (rng.nextFloat() < campChance) {
+                            val deepNull = sys.security <= -0.6
+                            val bubbleRad = if (deepNull) 13.5f else 11.5f
+                            list.add(
+                                SpaceEntity(
+                                    id = "bubble_${site.id}",
+                                    name = "Warp Disruption Bubble",
+                                    type = EntityType.WARP_BUBBLE,
+                                    x = 0f, y = 0f, z = -5f, radius = bubbleRad,
+                                    bubbleRadius = bubbleRad
+                                )
+                            )
+                            val ratCount = if (deepNull) 5 else 4
+                            val baseTier = if (deepNull) 5 else 3
+                            list.add(createPirateRat("gate_tackler_${site.id}", if (deepNull) 4 else 2, -4.0f, -5.0f, rng, isTackler = true, scram = if (deepNull) 3 else 2))
+                            for (i in 1 until ratCount) {
+                                val ang = (i.toFloat() / ratCount) * (PI * 2f).toFloat()
+                                val tier = if (deepNull && i == 1) 6 else (baseTier + (i % 2)).coerceAtMost(6)
+                                list.add(createPirateRat("gate_camp_${site.id}_$i", tier, cos(ang) * 8.5f, sin(ang) * 8.5f - 8f, rng))
+                            }
+                        }
+                    }
+                }
             }
         }
         return list
     }
 
-    private fun createPirateRat(id: String, tier: Int, x: Float, z: Float, rng: Random): SpaceEntity {
+    private fun createPirateRat(
+        id: String,
+        tier: Int,
+        x: Float,
+        z: Float,
+        rng: Random,
+        isTackler: Boolean = false,
+        scram: Int = 0
+    ): SpaceEntity {
+        val labelSuffix = if (isTackler) " [Tackler]" else ""
         return when (tier.coerceIn(1, 6)) {
             1 -> SpaceEntity(
-                id, "Corsair Scout", EntityType.PIRATE_RAT, x, (rng.nextFloat() - 0.5f) * 2f, z, 0.7f,
+                id, "Corsair Scout$labelSuffix", EntityType.PIRATE_RAT, x, (rng.nextFloat() - 0.5f) * 2f, z, 0.7f,
                 shield = 110f, maxShield = 110f, armor = 80f, maxArmor = 80f, hull = 70f, maxHull = 70f,
-                dps = 8f, attackRangeKm = 14f, bountyCr = 1_350L + rng.nextLong(400L), speedMs = 240f, shipShapeId = 3
+                dps = 8f, attackRangeKm = 14f, bountyCr = 1_350L + rng.nextLong(400L), speedMs = if (isTackler) 340f else 240f,
+                shipShapeId = 3, scramStrength = scram
             )
             2 -> SpaceEntity(
-                id, "Raider Frigate", EntityType.PIRATE_RAT, x, (rng.nextFloat() - 0.5f) * 2f, z, 0.85f,
+                id, "Raider Frigate$labelSuffix", EntityType.PIRATE_RAT, x, (rng.nextFloat() - 0.5f) * 2f, z, 0.85f,
                 shield = 280f, maxShield = 280f, armor = 220f, maxArmor = 220f, hull = 180f, maxHull = 180f,
-                dps = 18f, attackRangeKm = 18f, bountyCr = 4_800L + rng.nextLong(1_200L), speedMs = 230f, shipShapeId = 3
+                dps = 18f, attackRangeKm = 18f, bountyCr = 4_800L + rng.nextLong(1_200L), speedMs = if (isTackler) 350f else 230f,
+                shipShapeId = 3, scramStrength = scram
             )
             3 -> SpaceEntity(
-                id, "Syndicate Destroyer", EntityType.PIRATE_RAT, x, (rng.nextFloat() - 0.5f) * 2f, z, 1.05f,
+                id, "Syndicate Destroyer$labelSuffix", EntityType.PIRATE_RAT, x, (rng.nextFloat() - 0.5f) * 2f, z, 1.05f,
                 shield = 720f, maxShield = 720f, armor = 580f, maxArmor = 580f, hull = 460f, maxHull = 460f,
-                dps = 42f, attackRangeKm = 22f, bountyCr = 16_500L + rng.nextLong(4_500L), speedMs = 195f, shipShapeId = 3
+                dps = 42f, attackRangeKm = 22f, bountyCr = 16_500L + rng.nextLong(4_500L), speedMs = if (isTackler) 290f else 195f,
+                shipShapeId = 3, scramStrength = scram
             )
             4 -> SpaceEntity(
-                id, "Cartel Cruiser", EntityType.PIRATE_RAT, x, (rng.nextFloat() - 0.5f) * 2f, z, 1.3f,
+                id, "Cartel Cruiser$labelSuffix", EntityType.PIRATE_RAT, x, (rng.nextFloat() - 0.5f) * 2f, z, 1.3f,
                 shield = 1_950f, maxShield = 1_950f, armor = 1_550f, maxArmor = 1_550f, hull = 1_200f, maxHull = 1_200f,
-                dps = 95f, attackRangeKm = 28f, bountyCr = 54_000L + rng.nextLong(14_000L), speedMs = 165f, shipShapeId = 4
+                dps = 95f, attackRangeKm = 28f, bountyCr = 54_000L + rng.nextLong(14_000L), speedMs = if (isTackler) 240f else 165f,
+                shipShapeId = 4, scramStrength = scram
             )
             5 -> SpaceEntity(
-                id, "Null Warlord Battlecruiser", EntityType.PIRATE_RAT, x, (rng.nextFloat() - 0.5f) * 2f, z, 1.65f,
+                id, "Null Warlord Battlecruiser$labelSuffix", EntityType.PIRATE_RAT, x, (rng.nextFloat() - 0.5f) * 2f, z, 1.65f,
                 shield = 4_800f, maxShield = 4_800f, armor = 3_900f, maxArmor = 3_900f, hull = 3_100f, maxHull = 3_100f,
-                dps = 195f, attackRangeKm = 34f, bountyCr = 165_000L + rng.nextLong(35_000L), speedMs = 140f, shipShapeId = 4
+                dps = 195f, attackRangeKm = 34f, bountyCr = 165_000L + rng.nextLong(35_000L), speedMs = 140f,
+                shipShapeId = 4, scramStrength = scram
             )
             else -> SpaceEntity(
-                id, "Abyssal Dreadnought", EntityType.PIRATE_RAT, x, (rng.nextFloat() - 0.5f) * 2f, z, 2.2f,
+                id, "Abyssal Dreadnought$labelSuffix", EntityType.PIRATE_RAT, x, (rng.nextFloat() - 0.5f) * 2f, z, 2.2f,
                 shield = 12_500f, maxShield = 12_500f, armor = 10_200f, maxArmor = 10_200f, hull = 8_400f, maxHull = 8_400f,
-                dps = 380f, attackRangeKm = 42f, bountyCr = 480_000L + rng.nextLong(95_000L), speedMs = 105f, shipShapeId = 5
+                dps = 380f, attackRangeKm = 42f, bountyCr = 480_000L + rng.nextLong(95_000L), speedMs = 105f,
+                shipShapeId = 5, scramStrength = scram
             )
         }
+    }
+
+    private fun lerpAngle(a: Float, b: Float, t: Float): Float {
+        var diff = (b - a) % (2f * PI.toFloat())
+        if (diff > PI.toFloat()) diff -= 2f * PI.toFloat()
+        if (diff < -PI.toFloat()) diff += 2f * PI.toFloat()
+        return a + diff * t.coerceIn(0f, 1f)
     }
 
     private fun appendLog(logs: List<CombatLogEntry>, msg: String, colorHex: Long): List<CombatLogEntry> {

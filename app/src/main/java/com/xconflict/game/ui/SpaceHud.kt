@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -77,83 +78,94 @@ fun SpaceHud(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .displayCutoutPadding()
+                .padding(horizontal = 6.dp, vertical = 4.dp)
         ) {
-            // === TOP-LEFT: SYSTEM TELEMETRY, SAFETY STATUS & NEOCOM POD (zero overlap!) ===
+            // === TOP-LEFT: COMPACT TELEMETRY, SAFETY STATUS & 2x3 NEOCOM POD ===
             Column(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .widthIn(max = 245.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                    .widthIn(max = 220.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Surface(
                     color = XColors.CardGlass,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(9.dp),
                     border = BorderStroke(1.dp, XColors.BorderDark)
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            val secColor = Color(state.currentSystem.securityBand.colorHex)
-                            Box(
-                                modifier = Modifier
-                                    .background(secColor.copy(alpha = 0.18f), RoundedCornerShape(5.dp))
-                                    .border(1.dp, secColor, RoundedCornerShape(5.dp))
-                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Text(
-                                    text = formatSec(state.currentSystem.security),
-                                    color = secColor,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            }
-                            Text(
-                                text = state.currentSystem.name,
-                                color = XColors.TextPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (state.conqueredSystems.containsKey(state.currentSystemId)) {
-                                Text(
-                                    text = "SOV",
-                                    color = XColors.OrangeBright,
-                                    fontSize = 8.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
+                                val secColor = Color(state.currentSystem.securityBand.colorHex)
+                                Box(
                                     modifier = Modifier
-                                        .background(XColors.OrangeTint, RoundedCornerShape(4.dp))
-                                        .border(1.dp, XColors.Orange.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                                        .background(secColor.copy(alpha = 0.18f), RoundedCornerShape(4.dp))
+                                        .border(1.dp, secColor, RoundedCornerShape(4.dp))
                                         .padding(horizontal = 4.dp, vertical = 1.dp)
+                                ) {
+                                    Text(
+                                        text = formatSec(state.currentSystem.security),
+                                        color = secColor,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                                Text(
+                                    text = state.currentSystem.name,
+                                    color = XColors.TextPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                                if (state.conqueredSystems.containsKey(state.currentSystemId)) {
+                                    Text(
+                                        text = "SOV",
+                                        color = XColors.OrangeBright,
+                                        fontSize = 7.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier
+                                            .background(XColors.OrangeTint, RoundedCornerShape(3.dp))
+                                            .border(1.dp, XColors.Orange.copy(alpha = 0.6f), RoundedCornerShape(3.dp))
+                                            .padding(horizontal = 3.dp, vertical = 0.5.dp)
+                                    )
+                                }
                             }
-                        }
-                        Text(
-                            text = "${state.currentSystem.region} • ${state.currentSiteName}",
-                            color = XColors.TextMuted,
-                            fontSize = 9.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.clickable { engine.setOverlay(ActiveOverlay.WEALTH) }
-                        ) {
                             Text(
                                 text = formatCr(state.credits),
                                 color = XColors.OrangeBright,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.ExtraBold
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.clickable { engine.setOverlay(ActiveOverlay.WEALTH) }
                             )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "${state.currentSystem.region} • ${state.currentSiteName}",
+                                color = XColors.TextMuted,
+                                fontSize = 8.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(4.dp))
                             Text(
                                 text = "NW ${formatCr(state.estimateNetWorth())}",
                                 color = XColors.TextSubtle,
-                                fontSize = 9.sp
+                                fontSize = 7.5.sp,
+                                modifier = Modifier.clickable { engine.setOverlay(ActiveOverlay.WEALTH) }
                             )
                         }
                     }
@@ -174,20 +186,20 @@ fun SpaceHud(
                         border = BorderStroke(1.dp, statusBadge.second.copy(alpha = 0.85f))
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(6.dp)
+                                    .size(5.dp)
                                     .clip(CircleShape)
                                     .background(statusBadge.second)
                             )
                             Text(
                                 text = statusBadge.first,
                                 color = statusBadge.second,
-                                fontSize = 9.sp,
+                                fontSize = 8.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -199,14 +211,14 @@ fun SpaceHud(
                 // Compact 2x3 NeoCom Pod cleanly stacked below Status Pill
                 Surface(
                     color = XColors.CardGlass,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(9.dp),
                     border = BorderStroke(1.dp, XColors.BorderDark)
                 ) {
                     Column(
-                        modifier = Modifier.padding(4.dp),
+                        modifier = Modifier.padding(3.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                             NeoComItem(Icons.Rounded.Public, "MAP", XColors.Cyan) {
                                 engine.setOverlay(ActiveOverlay.STAR_MAP)
                             }
@@ -214,7 +226,7 @@ fun SpaceHud(
                                 engine.setOverlay(ActiveOverlay.MOONS)
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                             NeoComItem(Icons.Rounded.Shield, "SOV", XColors.Purple) {
                                 engine.setOverlay(ActiveOverlay.CONQUEST)
                             }
@@ -227,7 +239,7 @@ fun SpaceHud(
                                 engine.setOverlay(ActiveOverlay.SKILLS)
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                             NeoComItem(Icons.Rounded.AccountBalanceWallet, "WEALTH", XColors.Orange) {
                                 engine.setOverlay(ActiveOverlay.WEALTH)
                             }
@@ -243,10 +255,10 @@ fun SpaceHud(
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .widthIn(max = 315.dp)
-                    .padding(top = 2.dp),
+                    .widthIn(max = 285.dp)
+                    .padding(top = 1.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (state.autopilotRoute.isNotEmpty()) {
                     val nextSysName = GalaxyMap.systemById[state.autopilotRoute.first()]?.name ?: "Next"
@@ -385,12 +397,12 @@ fun SpaceHud(
                 ) { engine.dockAtCurrentStation() }
             }
 
-            // === RIGHT SIDE: OVERVIEW & WARP PANEL ===
+            // === RIGHT SIDE: SLIMMER OVERVIEW & WARP PANEL ===
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(top = 34.dp, bottom = 74.dp)
-                    .width(if (overviewCollapsed) 40.dp else 222.dp)
+                    .padding(top = 30.dp, bottom = 54.dp)
+                    .width(if (overviewCollapsed) 34.dp else 194.dp)
                     .fillMaxHeight()
             ) {
                 Surface(
@@ -549,14 +561,14 @@ fun SpaceHud(
                 }
             }
 
-            // === BOTTOM-LEFT: CARGO, CAM/HUD ZOOM & EVENT LOG ===
+            // === BOTTOM-LEFT: COMPACT CARGO, CAM/HUD ZOOM & 2-LINE EVENT LOG ===
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .widthIn(max = 240.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                    .widthIn(max = 212.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     val cargoPct = (state.oreHoldUsedM3() / state.oreHoldCapacityM3().coerceAtLeast(1.0) * 100).toInt()
                     HudIconPillButton(
                         icon = Icons.Rounded.Inventory2,
@@ -577,15 +589,15 @@ fun SpaceHud(
                 }
                 Surface(
                     color = XColors.CardGlass,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(7.dp),
                     border = BorderStroke(1.dp, XColors.BorderDark)
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
                         state.logs.take(2).forEach { entry ->
                             Text(
                                 text = entry.message,
                                 color = Color(entry.colorHex),
-                                fontSize = 8.sp,
+                                fontSize = 7.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -601,28 +613,30 @@ fun SpaceHud(
                 onStop = { engine.setFlightMode(FlightMode.IDLE) }
             )
 
-            // === BOTTOM-RIGHT: HOLOGRAPHIC MODULE RACK ===
-            Row(
+            // === BOTTOM-RIGHT: SCROLL-SAFE HOLOGRAPHIC MODULE RACK ===
+            LazyRow(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(bottom = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    .widthIn(max = 248.dp)
+                    .padding(bottom = 1.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
                 if (state.activeShip.droneBandwidth > 0) {
-                    ModuleButton(
-                        icon = Icons.Rounded.FlightTakeoff,
-                        label = "DRN",
-                        sub = "${state.activeShip.droneBandwidth}",
-                        active = state.dronesDeployed,
-                        progress = if (state.dronesDeployed) 1f else 0f,
-                        accent = XColors.Cyan,
-                        onClick = { engine.toggleDrones() }
-                    )
+                    item(key = "drn") {
+                        ModuleButton(
+                            icon = Icons.Rounded.FlightTakeoff,
+                            label = "DRN",
+                            sub = "${state.activeShip.droneBandwidth}",
+                            active = state.dronesDeployed,
+                            progress = if (state.dronesDeployed) 1f else 0f,
+                            accent = XColors.Cyan,
+                            onClick = { engine.toggleDrones() }
+                        )
+                    }
                 }
-                state.modules.forEach { mod ->
-                    val def = GameCatalog.moduleById[mod.moduleId] ?: return@forEach
-                    if (def.cycleSeconds <= 0f) return@forEach
+                items(state.modules.filter { (GameCatalog.moduleById[it.moduleId]?.cycleSeconds ?: 0f) > 0f }, key = { it.slotIndex }) { mod ->
+                    val def = GameCatalog.moduleById[mod.moduleId] ?: return@items
                     val (accent, icon) = when (def.category) {
                         ModuleCategory.MINING_LASER, ModuleCategory.STRIP_MINER -> XColors.Orange to Icons.Rounded.Bolt
                         ModuleCategory.TURRET -> XColors.Red to Icons.Rounded.GpsFixed
@@ -666,13 +680,13 @@ private fun TacticalBracketsLayer(
 
     val labelPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 24f
+            textSize = 20f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
     }
     val subPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 19f
+            textSize = 16f
         }
     }
 
@@ -763,8 +777,8 @@ private fun TacticalBracketsLayer(
                 val distKm = (p.distWorld * 1.6f).toInt()
                 val shortName = if (e.name.length > 22) e.name.take(20) + "…" else e.name
                 val extra = if (e.scramStrength > 0) " • SCRAM" else ""
-                val textW = labelPaint.measureText(shortName).coerceAtLeast(110f)
-                val safeLeft = (size.width - 250.dp.toPx() - textW).coerceAtLeast(80f)
+                val textW = labelPaint.measureText(shortName).coerceAtLeast(95f)
+                val safeLeft = (size.width - 218.dp.toPx() - textW).coerceAtLeast(80f)
                 val lx = (cx + sz + 12f).coerceIn(16f, safeLeft)
                 val ly = cy.coerceIn(70f, size.height - 90f)
 
@@ -849,15 +863,15 @@ private fun NeoComItem(
 ) {
     Box(
         modifier = Modifier
-            .width(36.dp)
-            .clip(RoundedCornerShape(7.dp))
+            .width(34.dp)
+            .clip(RoundedCornerShape(6.dp))
             .clickable { onClick() }
             .padding(vertical = 2.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box {
-                Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(16.dp))
+                Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(13.dp))
                 if (showDot) {
                     Box(
                         modifier = Modifier
@@ -868,7 +882,7 @@ private fun NeoComItem(
                     )
                 }
             }
-            Text(label, color = XColors.TextMuted, fontSize = 7.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = XColors.TextMuted, fontSize = 6.5.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -887,27 +901,27 @@ private fun ShipStatusWheel(
 
     Surface(
         color = XColors.CardGlass,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, XColors.BorderDark),
         modifier = modifier
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(64.dp)
+                    .size(54.dp)
                     .clickable { onStop() },
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val strokeW = 4.dp.toPx()
+                    val strokeW = 3.5.dp.toPx()
                     drawArc(XColors.RaisedDark, 145f, 250f, false, style = Stroke(strokeW, cap = StrokeCap.Round))
                     drawArc(XColors.Cyan, 145f, 250f * shieldFrac, false, style = Stroke(strokeW, cap = StrokeCap.Round))
 
-                    val pad1 = 6.dp.toPx()
+                    val pad1 = 5.dp.toPx()
                     drawArc(
                         XColors.RaisedDark, 145f, 250f, false,
                         topLeft = Offset(pad1, pad1),
@@ -921,7 +935,7 @@ private fun ShipStatusWheel(
                         style = Stroke(strokeW, cap = StrokeCap.Round)
                     )
 
-                    val pad2 = 12.dp.toPx()
+                    val pad2 = 10.dp.toPx()
                     drawArc(
                         XColors.RaisedDark, 145f, 250f, false,
                         topLeft = Offset(pad2, pad2),
@@ -939,13 +953,13 @@ private fun ShipStatusWheel(
                     Text(
                         text = "${(capFrac * 100).toInt()}%",
                         color = XColors.OrangeBright,
-                        fontSize = 9.sp,
+                        fontSize = 8.5.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
                         text = "STOP",
                         color = XColors.TextSubtle,
-                        fontSize = 6.5.sp,
+                        fontSize = 6.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -955,7 +969,7 @@ private fun ShipStatusWheel(
                 Text(
                     text = state.activeShip.name,
                     color = XColors.TextPrimary,
-                    fontSize = 10.5.sp,
+                    fontSize = 9.5.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
                 val speedText = if (state.flightMode == FlightMode.WARPING) {
@@ -966,7 +980,7 @@ private fun ShipStatusWheel(
                 Text(
                     text = "$speedText • ${state.flightMode.name}",
                     color = if (state.flightMode == FlightMode.WARPING) XColors.Cyan else XColors.TextMuted,
-                    fontSize = 8.5.sp,
+                    fontSize = 8.sp,
                     fontWeight = FontWeight.SemiBold
                 )
                 // 10-cell Capacitor energy bar
@@ -974,13 +988,13 @@ private fun ShipStatusWheel(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Text("CAP", color = XColors.Orange, fontSize = 7.5.sp, fontWeight = FontWeight.Bold)
+                    Text("CAP", color = XColors.Orange, fontSize = 7.sp, fontWeight = FontWeight.Bold)
                     val litCells = (capFrac * 10f).toInt()
                     for (c in 0 until 10) {
                         Box(
                             modifier = Modifier
-                                .width(6.dp)
-                                .height(4.dp)
+                                .width(5.dp)
+                                .height(3.5.dp)
                                 .clip(RoundedCornerShape(1.dp))
                                 .background(if (c < litCells) XColors.OrangeBright else XColors.RaisedDark)
                         )
@@ -990,11 +1004,11 @@ private fun ShipStatusWheel(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text("ORE", color = XColors.OrangeBright, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                    Text("ORE", color = XColors.OrangeBright, fontSize = 7.5.sp, fontWeight = FontWeight.Bold)
                     Box(
                         modifier = Modifier
-                            .width(72.dp)
-                            .height(5.dp)
+                            .width(62.dp)
+                            .height(4.5.dp)
                             .clip(RoundedCornerShape(3.dp))
                             .background(XColors.RaisedDark)
                     ) {
@@ -1008,7 +1022,7 @@ private fun ShipStatusWheel(
                     Text(
                         text = "${state.oreHoldUsedM3().toInt()}/${state.oreHoldCapacityM3().toInt()}m³",
                         color = XColors.TextSubtle,
-                        fontSize = 7.5.sp
+                        fontSize = 7.sp
                     )
                 }
             }
@@ -1028,14 +1042,14 @@ private fun ModuleButton(
 ) {
     Box(
         modifier = Modifier
-            .size(46.dp)
+            .size(41.dp)
             .clip(CircleShape)
             .background(if (active) accent.copy(alpha = 0.24f) else XColors.CardGlass)
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val sw = 3.dp.toPx()
+            val sw = 2.5.dp.toPx()
             drawCircle(
                 color = if (active) accent.copy(alpha = 0.35f) else XColors.BorderDark,
                 style = Stroke(sw)
@@ -1055,12 +1069,12 @@ private fun ModuleButton(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (active) accent else XColors.TextMuted,
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size(14.dp)
             )
             Text(
                 text = label,
                 color = if (active) XColors.TextPrimary else XColors.TextSubtle,
-                fontSize = 7.5.sp,
+                fontSize = 7.sp,
                 fontWeight = FontWeight.ExtraBold
             )
         }
@@ -1312,20 +1326,20 @@ private fun HudIconPillButton(
 ) {
     Surface(
         color = bg,
-        shape = RoundedCornerShape(9.dp),
+        shape = RoundedCornerShape(8.dp),
         border = BorderStroke(1.dp, border),
         modifier = Modifier.clickable { onClick() }
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(13.dp))
+            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(12.dp))
             Text(
                 text = text,
                 color = fg,
-                fontSize = 9.5.sp,
+                fontSize = 8.5.sp,
                 fontWeight = FontWeight.ExtraBold
             )
         }

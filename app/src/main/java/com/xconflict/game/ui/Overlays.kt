@@ -9,10 +9,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -43,20 +47,21 @@ fun OverlayHost(state: GameState, engine: GameEngine) {
     if (state.activeOverlay == ActiveOverlay.NONE) return
 
     if (state.activeOverlay == ActiveOverlay.STATION) {
-        // Docked Citadel view leaves the left 30% open to showcase the 3D Citadel & ship!
+        // Docked Citadel view leaves the left 28% open to showcase the 3D Citadel & ship!
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0x4406080D))
-                .padding(10.dp)
+                .displayCutoutPadding()
+                .padding(8.dp)
         ) {
-            Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 // Left 3D Citadel Showcase Callout
                 Box(
                     modifier = Modifier
-                        .weight(0.30f)
+                        .weight(0.28f)
                         .fillMaxHeight()
-                        .padding(6.dp)
+                        .padding(4.dp)
                 ) {
                     Surface(
                         color = XColors.CardGlass,
@@ -98,7 +103,7 @@ fun OverlayHost(state: GameState, engine: GameEngine) {
                     color = XColors.GlassDeep,
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, XColors.BorderDark),
-                    modifier = Modifier.weight(0.70f).fillMaxHeight()
+                    modifier = Modifier.weight(0.72f).fillMaxHeight()
                 ) {
                     StationOverlay(state, engine)
                 }
@@ -111,7 +116,8 @@ fun OverlayHost(state: GameState, engine: GameEngine) {
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xC406080D))
-            .padding(12.dp)
+            .displayCutoutPadding()
+            .padding(8.dp)
     ) {
         Surface(
             color = XColors.BgDark.copy(alpha = 0.96f),
@@ -216,18 +222,19 @@ private fun StationOverlay(state: GameState, engine: GameEngine) {
                 else engine.setOverlay(ActiveOverlay.NONE)
             }
         )
-        Row(
+        LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(XColors.DrawerDark)
-                .padding(horizontal = 12.dp, vertical = 5.dp),
+                .padding(horizontal = 10.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            listOf("HANGAR & REFINE", "SHIPYARD", "FITTING & MODULES", "CITADEL & CLONE").forEachIndexed { idx, label ->
+            val tabs = listOf("HANGAR & REFINE", "SHIPYARD", "FITTING & MODULES", "CITADEL & CLONE")
+            items(tabs.indices.toList()) { idx ->
                 FilterChip(
                     selected = tab == idx,
                     onClick = { tab = idx },
-                    label = { Text(label, fontSize = 10.sp, fontWeight = FontWeight.Bold) },
+                    label = { Text(tabs[idx], fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = XColors.OrangeTint,
                         selectedLabelColor = XColors.OrangeBright,
@@ -1079,7 +1086,10 @@ private fun WealthOverlay(state: GameState, engine: GameEngine) {
             onClose = { engine.setOverlay(ActiveOverlay.NONE) }
         )
         Column(
-            modifier = Modifier.fillMaxSize().padding(14.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1149,7 +1159,10 @@ private fun SettingsOverlay(state: GameState, engine: GameEngine) {
             onClose = { engine.setOverlay(ActiveOverlay.NONE) }
         )
         Column(
-            modifier = Modifier.fillMaxSize().padding(14.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Surface(

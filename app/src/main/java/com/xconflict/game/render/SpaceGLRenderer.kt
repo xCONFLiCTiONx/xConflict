@@ -245,10 +245,10 @@ class SpaceGLRenderer(
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthMask(true)
 
-        // 2. Distant Planet, Atmospheric Halo & Translucent Ring System
-        val planetX = focusX - sx * 96f - 32f
-        val planetY = focusY + 12f
-        val planetZ = focusZ - sz * 96f - 28f
+        // 2. Distant Planet, Atmospheric Halo & Translucent Ring System (framed majestically in upper sky)
+        val planetX = focusX - sx * 108f + sz * 34f
+        val planetY = focusY + 24f
+        val planetZ = focusZ - sz * 108f - sx * 34f
         val pColR = (0.28f + sys.nebulaR * 0.7f).coerceAtMost(0.95f)
         val pColG = (0.26f + sys.nebulaG * 0.7f).coerceAtMost(0.95f)
         val pColB = (0.34f + sys.nebulaB * 0.7f).coerceAtMost(0.95f)
@@ -1051,16 +1051,17 @@ class SpaceGLRenderer(
                 }
 
                 if (uMatType == 2) {
-                    // Planet / Moon surface + cloud bands + night-side city glow
-                    float bands = 0.5 + 0.5 * sin(vLocalPos.y * 14.0 + sin(vLocalPos.x * 5.0 + vLocalPos.z * 5.0) * 1.8);
-                    float cont = sin(vLocalPos.x * 6.2 + vLocalPos.z * 4.8) * cos(vLocalPos.y * 5.5);
-                    baseCol = mix(baseCol * 0.72, baseCol * 1.28, smoothstep(-0.2, 0.5, cont));
-                    baseCol = mix(baseCol, vec3(0.92, 0.95, 1.0), bands * 0.25);
+                    // Planet / Moon surface + sweeping organic cloud bands + night-side city glow
+                    float swirl = sin(vLocalPos.x * 3.1 + vLocalPos.z * 2.7) + 0.5 * cos(vLocalPos.y * 4.3 - vLocalPos.x * 2.2);
+                    float bands = 0.5 + 0.5 * sin(vLocalPos.y * 11.0 + swirl * 1.9);
+                    float cont = sin(vLocalPos.x * 2.7 + swirl * 0.9) * cos(vLocalPos.z * 2.4 + vLocalPos.y * 1.8);
+                    baseCol = mix(baseCol * 0.62, baseCol * 1.32, smoothstep(-0.25, 0.45, cont));
+                    baseCol = mix(baseCol, vec3(0.92, 0.95, 1.0), bands * 0.24);
                     float diff = smoothstep(-0.15, 0.85, dot(N, L));
                     float rim = pow(1.0 - max(dot(N, V), 0.0), 3.2);
                     vec3 lit = baseCol * (vec3(0.03, 0.04, 0.06) + diff * 1.05);
                     if (uAccent.r > 0.5 && diff < 0.15) {
-                        float cities = smoothstep(0.65, 0.92, sin(vLocalPos.x * 26.0) * cos(vLocalPos.z * 26.0) * sin(vLocalPos.y * 18.0));
+                        float cities = smoothstep(0.65, 0.92, sin(vLocalPos.x * 24.0 + swirl) * cos(vLocalPos.z * 24.0) * sin(vLocalPos.y * 16.0));
                         lit += vec3(1.0, 0.68, 0.26) * cities * (1.0 - diff * 5.0) * 0.65;
                     }
                     lit += mix(uNebula, vec3(0.35, 0.68, 1.0), 0.5) * rim * 0.65;

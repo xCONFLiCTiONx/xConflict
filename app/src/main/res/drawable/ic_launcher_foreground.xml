@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Orbital Ring -->
+    <path
+        android:strokeColor="#F38020"
+        android:strokeWidth="2.5"
+        android:pathData="M24,62 C26,42 82,36 84,54 C86,70 22,78 24,62 Z" />
+    <!-- Industrial Starship Hull -->
+    <path
+        android:fillColor="#F4F4F5"
+        android:pathData="M54,24 L66,54 L60,72 L54,66 L48,72 L42,54 Z" />
+    <!-- Orange Core Accent -->
+    <path
+        android:fillColor="#F38020"
+        android:pathData="M54,34 L60,54 L54,60 L48,54 Z" />
+    <!-- Thruster Glow -->
+    <path
+        android:fillColor="#FAAD3F"
+        android:pathData="M50,70 L58,70 L54,84 Z" />
+    <!-- Mining Asteroid Dot -->
+    <path
+        android:fillColor="#FAAD3F"
+        android:pathData="M78,34 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+</vector>

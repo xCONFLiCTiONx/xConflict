@@ -1,0 +1,141 @@
+package com.xconflict.game.model
+
+enum class MineralType(
+    val displayName: String,
+    val basePrice: Long,
+    val colorHex: Long
+) {
+    TRITANIUM("Tritanium", 4L, 0xFFD4D4D8),
+    PYERITE("Pyerite", 12L, 0xFFF59E0B),
+    MEXALLON("Mexallon", 42L, 0xFF38BDF8),
+    ISOGEN("Isogen", 115L, 0xFF22C55E),
+    NOCXIUM("Nocxium", 380L, 0xFFA855F7),
+    ZYDRINE("Zydrine", 1_150L, 0xFF14B8A6),
+    MEGACYTE("Megacyte", 2_600L, 0xFFF43F5E),
+    MORPHITE("Morphite", 9_800L, 0xFFF38020)
+}
+
+enum class OreType(
+    val displayName: String,
+    val tier: Int,
+    val volumeM3: Double,
+    val basePrice: Long,
+    val minSec: Double,
+    val maxSec: Double,
+    val colorR: Float,
+    val colorG: Float,
+    val colorB: Float,
+    val colorHex: Long,
+    val refineYieldPer100: Map<MineralType, Int>
+) {
+    FELDSPAR(
+        "Feldspar", 1, 0.1, 14L, 0.5, 1.0,
+        0.85f, 0.62f, 0.32f, 0xFFD99E52,
+        mapOf(MineralType.TRITANIUM to 415)
+    ),
+    SCORDITE(
+        "Scordite", 1, 0.15, 24L, 0.4, 1.0,
+        0.72f, 0.48f, 0.30f, 0xFFB87A4D,
+        mapOf(MineralType.TRITANIUM to 346, MineralType.PYERITE to 173)
+    ),
+    PYROXERES(
+        "Pyroxeres", 2, 0.3, 52L, 0.3, 0.9,
+        0.82f, 0.28f, 0.24f, 0xFFD1473D,
+        mapOf(MineralType.TRITANIUM to 351, MineralType.PYERITE to 25, MineralType.MEXALLON to 50, MineralType.NOCXIUM to 5)
+    ),
+    PLAGIOCLASE(
+        "Plagioclase", 2, 0.35, 64L, 0.3, 0.8,
+        0.92f, 0.78f, 0.28f, 0xFFEBC747,
+        mapOf(MineralType.TRITANIUM to 107, MineralType.PYERITE to 213, MineralType.MEXALLON to 107)
+    ),
+    KERNITE(
+        "Kernite", 3, 1.2, 230L, 0.0, 0.5,
+        0.24f, 0.78f, 0.48f, 0xFF3DC77A,
+        mapOf(MineralType.TRITANIUM to 134, MineralType.MEXALLON to 267, MineralType.ISOGEN to 134)
+    ),
+    JASPET(
+        "Jaspet", 3, 2.0, 460L, -0.2, 0.4,
+        0.22f, 0.76f, 0.88f, 0xFF38C2E0,
+        mapOf(MineralType.MEXALLON to 350, MineralType.NOCXIUM to 75, MineralType.ZYDRINE to 8)
+    ),
+    HEMORPHITE(
+        "Hemorphite", 4, 3.0, 790L, -0.4, 0.3,
+        0.86f, 0.30f, 0.68f, 0xFFDB4DAD,
+        mapOf(MineralType.ISOGEN to 240, MineralType.NOCXIUM to 120, MineralType.ZYDRINE to 15)
+    ),
+    HEDBERGITE(
+        "Hedbergite", 4, 3.0, 920L, -0.5, 0.2,
+        0.48f, 0.44f, 0.92f, 0xFF7A70EB,
+        mapOf(MineralType.PYERITE to 350, MineralType.ISOGEN to 200, MineralType.NOCXIUM to 140, MineralType.ZYDRINE to 22)
+    ),
+    SPODUMAIN(
+        "Spodumain", 5, 16.0, 3_600L, -1.0, 0.0,
+        0.68f, 0.36f, 0.94f, 0xFFAD5CF0,
+        mapOf(MineralType.TRITANIUM to 48_000, MineralType.PYERITE to 10_000, MineralType.MEXALLON to 1_800, MineralType.ISOGEN to 420)
+    ),
+    BISTOT(
+        "Bistot", 5, 16.0, 5_400L, -1.0, -0.1,
+        0.16f, 0.84f, 0.72f, 0xFF29D6B8,
+        mapOf(MineralType.PYERITE to 12_000, MineralType.ZYDRINE to 450, MineralType.MEGACYTE to 110)
+    ),
+    ARKONOR(
+        "Arkonor", 6, 16.0, 7_800L, -1.0, -0.3,
+        0.94f, 0.22f, 0.36f, 0xFFF0385C,
+        mapOf(MineralType.TRITANIUM to 22_000, MineralType.MEXALLON to 2_500, MineralType.MEGACYTE to 320)
+    ),
+    MERCOXIT(
+        "Mercoxit", 7, 40.0, 26_000L, -1.0, -0.6,
+        0.98f, 0.48f, 0.12f, 0xFFFA7A1F,
+        mapOf(MineralType.MORPHITE to 280)
+    )
+}
+
+enum class MoonOreType(
+    val displayName: String,
+    val basePrice: Long,
+    val volumeM3: Double,
+    val minSec: Double,
+    val maxSec: Double,
+    val colorHex: Long
+) {
+    BITUMENS("Bitumens", 420L, 1.0, 0.1, 0.4, 0xFFA1A1AA),
+    COESITE("Coesite", 760L, 1.0, 0.0, 0.3, 0xFF60A5FA),
+    SYLVITE("Sylvite", 1_450L, 1.2, -0.3, 0.0, 0xFF34D399),
+    ZEOLITES("Zeolites", 2_800L, 1.4, -0.6, -0.2, 0xFFC084FC),
+    VANADINITE("Vanadinite", 5_600L, 1.8, -0.8, -0.4, 0xFFFB7185),
+    MONAZITE("Monazite", 12_500L, 2.0, -1.0, -0.7, 0xFFFAAD3F)
+}
+
+enum class LootItemType(
+    val displayName: String,
+    val basePrice: Long,
+    val description: String,
+    val colorHex: Long
+) {
+    SALVAGE_ALLOY("Salvaged Alloy", 2_400L, "Recovered hull plating from pirate wrecks.", 0xFFA1A1AA),
+    OPTICAL_CIRCUIT("Optical Circuit", 8_500L, "Precision targeting optics found in data caches.", 0xFF38BDF8),
+    ANCIENT_CORE("Ancient Relic Core", 32_000L, "Pre-collapse crystalline core from relic vaults.", 0xFFC084FC),
+    FACTION_DATACORE("Faction Datacore", 78_000L, "Encrypted military schematics used in advanced manufacturing.", 0xFFF38020),
+    COVERT_CHIP("Covert Nexus Chip", 195_000L, "Ultra-rare deep-null cryptographic chip.", 0xFFFAAD3F)
+}
+
+enum class SkillType(
+    val displayName: String,
+    val category: String,
+    val description: String,
+    val baseTrainSeconds: Long,
+    val bonusPerLevel: String
+) {
+    MINING("Mining", "Industry", "Increases mining laser yield by +10% per level.", 45L, "+10% Mining Yield"),
+    STRIP_MINING("Strip Mining", "Industry", "Increases barge/exhumer strip miner yield by +12% per level.", 120L, "+12% Strip Yield"),
+    REPROCESSING("Reprocessing", "Industry", "Improves station ore refining efficiency by +4% per level.", 60L, "+4% Refine Efficiency"),
+    ORE_COMPRESSION("Ore Hold Ops", "Industry", "Expands ship ore hold capacity by +8% per level.", 75L, "+8% Ore Hold"),
+    MOON_HARVESTING("Moon Harvesting", "Industry", "Allows +1 active Moon Extractor & +12% moon yield per level.", 150L, "+1 Extractor, +12% Yield"),
+    GUNNERY("Weapon Systems", "Combat", "Increases turret & missile damage by +8% per level.", 60L, "+8% Weapon DPS"),
+    DRONE_OPS("Drone Command", "Combat", "Increases combat & mining drone efficiency by +10% per level.", 90L, "+10% Drone Output"),
+    SHIELD_OPS("Shield Operations", "Defense", "Increases max shield HP & booster output by +8% per level.", 60L, "+8% Shield & Boost"),
+    ARMOR_OPS("Armor Repair", "Defense", "Increases max armor HP & repairer output by +8% per level.", 60L, "+8% Armor & Rep"),
+    CAPACITOR("Capacitor Mgmt", "Engineering", "Increases capacitor capacity & recharge by +8% per level.", 60L, "+8% Cap & Recharge"),
+    EXPLORATION("Astrometrics", "Exploration", "Improves system scan speed & stash loot value by +12% per level.", 75L, "+12% Scan & Loot"),
+    SOVEREIGNTY("Sovereignty Command", "Conquest", "Boosts Null-Sec conquest speed & tax income by +15% per level.", 180L, "+15% Sov Speed & Tax")
+}

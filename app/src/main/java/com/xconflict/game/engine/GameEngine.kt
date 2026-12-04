@@ -5,12 +5,14 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlin.math.*
 import kotlin.random.Random
 
 class GameEngine(private val saveManager: SaveStorage) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val _liveState = MutableStateFlow(GameState())
+    val liveState: GameState get() = _liveState.value
     private val _state = MutableStateFlow(GameState())
     val state: StateFlow<GameState> = _state.asStateFlow()
 
@@ -22,19 +24,38 @@ class GameEngine(private val saveManager: SaveStorage) {
     private var tickCounter = 0L
     private var lastAutoSaveMs = System.currentTimeMillis()
     private var droneAttackTimer = 0f
+    private var offlineCheckTimer = 0f
+    private var sentryFireTimer = 0f
+    private var ratBeamTimer = 0f
+    private var ratBeamSlot = 0
+    private var lastUiPublishNs = 0L
+
+    private inline fun updateAction(crossinline transform: (GameState) -> GameState) {
+        val next = _liveState.updateAndGet { transform(it) }
+        _state.value = next
+    }
 
     init {
         val loaded = saveManager.load()
         val initial = loaded ?: GameState()
         val hydrated = hydrateShipAndSystem(initial, warpToBeltOnFreshStart = (loaded == null))
-        _state.value = processOfflineProgress(hydrated)
+        val initialState = processOfflineProgress(hydrated)
+        _liveState.value = initialState
+        _state.value = initialState
         startLoop()
+    }
+
+    private fun buildInitialModules(fitting: List<String>): List<FittedModuleState> {
+        return fitting.mapIndexed { idx, modId ->
+            val cat = GameCatalog.moduleById[modId]?.category
+            FittedModuleState(idx, modId, active = (cat == ModuleCategory.SHIELD_BOOSTER))
+        }
     }
 
     private fun hydrateShipAndSystem(base: GameState, warpToBeltOnFreshStart: Boolean): GameState {
         val ship = base.activeShip
         val fitting = base.shipFittings[ship.id] ?: ship.defaultModules
-        val modules = fitting.mapIndexed { idx, modId -> FittedModuleState(idx, modId) }
+        val modules = buildInitialModules(fitting)
         val shieldBonus = 1f + ((base.skillLevels[SkillType.SHIELD_OPS] ?: 1) - 1) * 0.08f
         val armorBonus = 1f + ((base.skillLevels[SkillType.ARMOR_OPS] ?: 1) - 1) * 0.08f
         val capBonus = 1f + ((base.skillLevels[SkillType.CAPACITOR] ?: 1) - 1) * 0.08f
@@ -46,6 +67,7 @@ class GameEngine(private val saveManager: SaveStorage) {
 
         return base.copy(
             modules = modules,
+            dronesDeployed = ship.droneBandwidth > 0,
             maxShield = ship.maxShield * shieldBonus,
             shield = ship.maxShield * shieldBonus,
             maxArmor = ship.maxArmor * armorBonus,
@@ -136,34 +158,37 @@ class GameEngine(private val saveManager: SaveStorage) {
     fun startLoop() {
         if (simJob?.isActive == true) return
         simJob = scope.launch {
-            var lastTime = System.currentTimeMillis()
+            var lastNs = System.nanoTime()
             while (isActive) {
-                delay(100L) // 10 Hz battery-friendly simulation tick
-                val now = System.currentTimeMillis()
-                val dt = ((now - lastTime) / 1000f).coerceIn(0.01f, 0.25f)
-                lastTime = now
-                tick(dt, now)
+                delay(16L) // ~60 Hz smooth kinematics & physics simulation
+                val nowNs = System.nanoTime()
+                val dt = ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0.004f, 0.1f)
+                lastNs = nowNs
+                tick(dt, System.currentTimeMillis(), nowNs)
             }
         }
     }
 
     fun pauseAndSave() {
-        saveManager.save(_state.value)
+        saveManager.save(_liveState.value)
     }
 
     fun shutdown() {
-        saveManager.save(_state.value)
+        saveManager.save(_liveState.value)
         simJob?.cancel()
         scope.cancel()
     }
 
-    private fun tick(dt: Float, now: Long) {
+    private fun tick(dt: Float, now: Long, nowNs: Long) {
         tickCounter++
-        _state.update { current ->
+        val prev = _liveState.value
+        val next = _liveState.updateAndGet { current ->
             var s = current
 
             // Passive timers every ~5 seconds
-            if (tickCounter % 50L == 0L) {
+            offlineCheckTimer += dt
+            if (offlineCheckTimer >= 5.0f) {
+                offlineCheckTimer = 0f
                 s = processOfflineProgress(s)
             }
 
@@ -194,7 +219,7 @@ class GameEngine(private val saveManager: SaveStorage) {
             }
             s = s.copy(beams = nextBeams, explosions = nextExplosions)
 
-            if (s.flightMode == FlightMode.DOCKED) return@update s
+            if (s.flightMode == FlightMode.DOCKED) return@updateAndGet s
 
             // Active speed multipliers (Afterburner +75%, Microwarpdrive +220%)
             val abActive = s.modules.any { m ->
@@ -226,7 +251,7 @@ class GameEngine(private val saveManager: SaveStorage) {
                         pendingWarpSite = gateSite
                         pendingAutoJumpAfterWarp = nextSysId
                         pendingAutoDockOnWarp = false
-                        return@update s.copy(
+                        return@updateAndGet s.copy(
                             flightMode = FlightMode.ALIGNING,
                             alignProgress = 0f,
                             warpProgress = 0f,
@@ -247,7 +272,7 @@ class GameEngine(private val saveManager: SaveStorage) {
                     pendingWarpSite = null
                     pendingAutoJumpAfterWarp = null
                     pendingAutoDockOnWarp = false
-                    return@update s.copy(
+                    return@updateAndGet s.copy(
                         flightMode = FlightMode.IDLE,
                         alignProgress = 0f,
                         warpTargetSiteName = null,
@@ -266,7 +291,7 @@ class GameEngine(private val saveManager: SaveStorage) {
                 val nx = s.shipX + sin(nextYaw) * move
                 val nz = s.shipZ + cos(nextYaw) * move
                 if (nextAlign >= 1f) {
-                    return@update s.copy(
+                    return@updateAndGet s.copy(
                         flightMode = FlightMode.WARPING,
                         alignProgress = 1f,
                         warpProgress = 0f,
@@ -279,7 +304,7 @@ class GameEngine(private val saveManager: SaveStorage) {
                         logs = appendLog(s.logs, "Warp drive engaged -> ${s.warpTargetSiteName ?: "Destination"}!", 0xFF38BDF8)
                     )
                 }
-                return@update s.copy(
+                return@updateAndGet s.copy(
                     alignProgress = nextAlign,
                     shipX = nx, shipZ = nz, shipYaw = nextYaw,
                     shipSpeedMs = nextSpd,
@@ -298,9 +323,9 @@ class GameEngine(private val saveManager: SaveStorage) {
                 if (nextProg >= 1f) {
                     val dest = pendingWarpSite
                     pendingWarpSite = null
-                    return@update arriveAtSite(s, dest)
+                    return@updateAndGet arriveAtSite(s, dest)
                 }
-                return@update s.copy(
+                return@updateAndGet s.copy(
                     warpProgress = nextProg,
                     warpDistanceRemainingAu = remAu,
                     warpCurrentSpeedAu = curAuPerSec,
@@ -315,9 +340,9 @@ class GameEngine(private val saveManager: SaveStorage) {
                 if (nextJump >= 1f) {
                     val destId = pendingJumpSystemId
                     pendingJumpSystemId = null
-                    return@update arriveThroughStargate(s, destId)
+                    return@updateAndGet arriveThroughStargate(s, destId)
                 }
-                return@update s.copy(
+                return@updateAndGet s.copy(
                     jumpProgress = nextJump,
                     shipSpeedMs = 0f,
                     isInCitadelTether = false
@@ -352,7 +377,7 @@ class GameEngine(private val saveManager: SaveStorage) {
                         val dist = hypot(dx, dz).coerceAtLeast(0.01f)
                         val desiredStop = target.radius + 1.8f
                         if (dist > desiredStop) {
-                            shipYaw = atan2(dx, dz)
+                            shipYaw = lerpAngle(shipYaw, atan2(dx, dz), (dt * 7.5f).coerceAtMost(1f))
                             shipSpeed = lerp(shipSpeed, maxSpeed, dt * 2.5f)
                             val move = (shipSpeed / 100f) * dt
                             shipX += (dx / dist) * move
@@ -378,7 +403,7 @@ class GameEngine(private val saveManager: SaveStorage) {
                         val vx = tx + rx * (radialErr * 0.35f)
                         val vz = tz + rz * (radialErr * 0.35f)
                         val vn = hypot(vx, vz).coerceAtLeast(0.01f)
-                        shipYaw = atan2(vx, vz)
+                        shipYaw = lerpAngle(shipYaw, atan2(vx, vz), (dt * 7.5f).coerceAtMost(1f))
                         shipSpeed = lerp(shipSpeed, maxSpeed * 0.9f, dt * 2.5f)
                         val move = (shipSpeed / 100f) * dt
                         shipX += (vx / vn) * move
@@ -396,7 +421,7 @@ class GameEngine(private val saveManager: SaveStorage) {
                         val err = dist - desired
                         if (abs(err) > 0.8f) {
                             val dir = if (err > 0) 1f else -1f
-                            shipYaw = atan2(dx * dir, dz * dir)
+                            shipYaw = lerpAngle(shipYaw, atan2(dx * dir, dz * dir), (dt * 7.5f).coerceAtMost(1f))
                             shipSpeed = lerp(shipSpeed, maxSpeed * 0.85f, dt * 2.5f)
                             val move = (shipSpeed / 100f) * dt
                             shipX += (dx / dist) * dir * move
@@ -458,15 +483,17 @@ class GameEngine(private val saveManager: SaveStorage) {
                         }
                         // Continuous mining laser VFX while active
                         val ore = modTarget.oreType ?: OreType.FELDSPAR
+                        val beamId = "mine_${modState.slotIndex}"
+                        beams.removeAll { it.id == beamId }
                         beams.add(
                             ActiveBeamVfx(
-                                id = "mine_${modState.slotIndex}",
+                                id = beamId,
                                 fromX = shipX, fromY = shipY, fromZ = shipZ,
                                 toX = modTarget.x, toY = modTarget.y, toZ = modTarget.z,
                                 r = ore.colorR, g = ore.colorG, b = ore.colorB,
                                 width = if (def.category == ModuleCategory.STRIP_MINER) 2.4f else 1.4f,
                                 isMining = true,
-                                ttl = 0.16f
+                                ttl = 0.06f
                             )
                         )
                     }
@@ -496,6 +523,10 @@ class GameEngine(private val saveManager: SaveStorage) {
                 // Advance cycle
                 var nextProg = modState.cycleProgress + dt / def.cycleSeconds
                 if (nextProg >= 1f) {
+                    // Smart shield booster: stays online at 0 cap cost when shields are already full
+                    if (def.category == ModuleCategory.SHIELD_BOOSTER && nextShield >= s.maxShield - 0.5f) {
+                        return@map modState.copy(active = true, cycleProgress = 0f)
+                    }
                     // Check capacitor
                     if (nextCap < def.capCost) {
                         return@map modState.copy(active = false, cycleProgress = 0f)
@@ -651,24 +682,25 @@ class GameEngine(private val saveManager: SaveStorage) {
                 modState.copy(cycleProgress = nextProg, targetEntityId = modTarget?.id)
             }
 
-            // Drones assist (attack locked rats or mine locked rock every 2.2s)
+            // Drones assist (attack locked/nearby rats OR mine locked asteroid every 2.2s)
             if (s.dronesDeployed && s.activeShip.droneBandwidth > 0) {
                 droneAttackTimer += dt
                 if (droneAttackTimer >= 2.2f) {
                     droneAttackTimer = 0f
                     val droneMult = 1f + ((s.skillLevels[SkillType.DRONE_OPS] ?: 1) - 1) * 0.10f
-                    val lockedRat = entities.firstOrNull { it.id in lockedIds && it.type == EntityType.PIRATE_RAT }
-                    if (lockedRat != null) {
+                    val targetRat = entities.firstOrNull { it.id in lockedIds && it.type == EntityType.PIRATE_RAT }
+                        ?: if (!s.isInCitadelTether && !isCloaked) entities.firstOrNull { it.type == EntityType.PIRATE_RAT } else null
+                    if (targetRat != null) {
                         val dmg = 26f * s.activeShip.droneBandwidth * droneMult
                         beams.add(
                             ActiveBeamVfx(
                                 id = "drone_${tickCounter}",
                                 fromX = shipX + 1.2f, fromY = shipY + 0.6f, fromZ = shipZ + 1.2f,
-                                toX = lockedRat.x, toY = lockedRat.y, toZ = lockedRat.z,
+                                toX = targetRat.x, toY = targetRat.y, toZ = targetRat.z,
                                 r = 0.22f, g = 0.85f, b = 0.95f, width = 1.2f, isMining = false, ttl = 0.25f
                             )
                         )
-                        val killRes = applyDamageToRat(entities, lockedRat.id, dmg, explosions, lockedIds)
+                        val killRes = applyDamageToRat(entities, targetRat.id, dmg, explosions, lockedIds)
                         if (killRes != null) {
                             credits += killRes.bountyCr
                             wealth = wealth.copy(
@@ -677,6 +709,42 @@ class GameEngine(private val saveManager: SaveStorage) {
                                 totalRatsDestroyed = wealth.totalRatsDestroyed + 1
                             )
                             logs = appendLog(logs, "Drones destroyed ${killRes.name}! +${formatCr(killRes.bountyCr)}", 0xFF22C55E)
+                        }
+                    } else {
+                        val lockedRock = entities.firstOrNull { it.id in lockedIds && it.type == EntityType.ASTEROID }
+                        if (lockedRock != null && lockedRock.oreType != null) {
+                            val usedM3 = oreHold.entries.sumOf { (o, q) -> o.volumeM3 * q } +
+                                s.moonHold.entries.sumOf { (m, q) -> m.volumeM3 * q } +
+                                lootHold.values.sum() * 2.0
+                            val freeM3 = (s.oreHoldCapacityM3() - usedM3).coerceAtLeast(0.0)
+                            val yieldM3 = 6.5 * s.activeShip.droneBandwidth * droneMult
+                            val minedUnits = (yieldM3 / lockedRock.oreType.volumeM3).toInt()
+                                .coerceAtLeast(if (freeM3 >= lockedRock.oreType.volumeM3) 1 else 0)
+                                .coerceAtMost(lockedRock.remainingUnits)
+                                .coerceAtMost((freeM3 / lockedRock.oreType.volumeM3).toInt())
+                            if (minedUnits > 0) {
+                                oreHold[lockedRock.oreType] = (oreHold[lockedRock.oreType] ?: 0) + minedUnits
+                                wealth = wealth.copy(totalOreMinedM3 = wealth.totalOreMinedM3 + minedUnits * lockedRock.oreType.volumeM3)
+                                beams.add(
+                                    ActiveBeamVfx(
+                                        id = "drone_mine_${tickCounter}",
+                                        fromX = shipX - 1.2f, fromY = shipY + 0.5f, fromZ = shipZ + 1.2f,
+                                        toX = lockedRock.x, toY = lockedRock.y, toZ = lockedRock.z,
+                                        r = 0.22f, g = 0.90f, b = 1.0f, width = 1.1f, isMining = true, ttl = 0.35f
+                                    )
+                                )
+                                val idx = entities.indexOfFirst { it.id == lockedRock.id }
+                                if (idx >= 0) {
+                                    val rem = lockedRock.remainingUnits - minedUnits
+                                    if (rem <= 0) {
+                                        entities.removeAt(idx)
+                                        lockedIds.remove(lockedRock.id)
+                                        explosions.add(ExplosionVfx(lockedRock.x, lockedRock.y, lockedRock.z, lockedRock.radius * 1.4f, lockedRock.oreType.colorR, lockedRock.oreType.colorG, lockedRock.oreType.colorB, 0f, 0.8f))
+                                    } else {
+                                        entities[idx] = lockedRock.copy(remainingUnits = rem)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -691,20 +759,21 @@ class GameEngine(private val saveManager: SaveStorage) {
                 nextShield = (nextShield + s.maxShield * 0.18f * dt).coerceAtMost(s.maxShield)
                 nextArmor = (nextArmor + s.maxArmor * 0.18f * dt).coerceAtMost(s.maxArmor)
                 nextCap = (nextCap + s.maxCapacitor * 0.18f * dt).coerceAtMost(s.maxCapacitor)
-                if (tickCounter % 3L == 0L) {
-                    beams.add(
-                        ActiveBeamVfx(
-                            id = "tether_${tickCounter}",
-                            fromX = nearbyCitadel.x, fromY = nearbyCitadel.y, fromZ = nearbyCitadel.z,
-                            toX = shipX, toY = shipY, toZ = shipZ,
-                            r = 0.18f, g = 0.88f, b = 0.72f, width = 2.0f, isMining = true, ttl = 0.35f
-                        )
+                beams.removeAll { it.id == "tether" }
+                beams.add(
+                    ActiveBeamVfx(
+                        id = "tether",
+                        fromX = nearbyCitadel.x, fromY = nearbyCitadel.y, fromZ = nearbyCitadel.z,
+                        toX = shipX, toY = shipY, toZ = shipZ,
+                        r = 0.18f, g = 0.88f, b = 0.72f, width = 2.0f, isMining = true, ttl = 0.06f
                     )
-                }
+                )
             }
 
             // Friendly Sentry Turrets assist against nearby hostile pirates
-            if (tickCounter % 18L == 0L) {
+            sentryFireTimer += dt
+            if (sentryFireTimer >= 1.8f) {
+                sentryFireTimer = 0f
                 val sentry = entities.firstOrNull { it.type == EntityType.SENTRY_TURRET }
                 val hostile = entities.firstOrNull { it.type == EntityType.PIRATE_RAT }
                 if (sentry != null && hostile != null) {
@@ -723,6 +792,14 @@ class GameEngine(private val saveManager: SaveStorage) {
             // Pirate Rats AI (orbit player, scramble, & fire back — held back by Gate Cloak or Citadel Tether!)
             var shipDestroyed = false
             var scramTotal = 0
+            ratBeamTimer += dt
+            val fireRatSlot = if (ratBeamTimer >= 0.15f) {
+                ratBeamTimer -= 0.15f
+                ratBeamSlot = (ratBeamSlot + 1) % 10
+                ratBeamSlot
+            } else {
+                -1
+            }
             for (i in entities.indices) {
                 val e = entities[i]
                 if (e.type != EntityType.PIRATE_RAT) continue
@@ -750,7 +827,7 @@ class GameEngine(private val saveManager: SaveStorage) {
                 val distKm = dist * 1.6f
                 if (distKm <= e.attackRangeKm + 6f) {
                     val incoming = e.dps * dt
-                    if (tickCounter % 15L == (i.toLong() % 15L)) {
+                    if (fireRatSlot >= 0 && (i % 10) == fireRatSlot) {
                         beams.add(
                             ActiveBeamVfx(
                                 id = "rat_${e.id}_${tickCounter}",
@@ -799,7 +876,7 @@ class GameEngine(private val saveManager: SaveStorage) {
             }
 
             if (shipDestroyed) {
-                return@update handlePodEscape(s, logs)
+                return@updateAndGet handlePodEscape(s, logs)
             }
 
             s.copy(
@@ -830,6 +907,30 @@ class GameEngine(private val saveManager: SaveStorage) {
                 wealth = wealth,
                 logs = logs
             )
+        }
+
+        val shouldPublishUi = next.flightMode != prev.flightMode ||
+            next.activeOverlay != prev.activeOverlay ||
+            next.currentSystemId != prev.currentSystemId ||
+            next.currentSiteId != prev.currentSiteId ||
+            next.selectedEntityId != prev.selectedEntityId ||
+            next.lockedEntityIds != prev.lockedEntityIds ||
+            next.entities.size != prev.entities.size ||
+            next.credits != prev.credits ||
+            next.logs !== prev.logs ||
+            next.isInCitadelTether != prev.isInCitadelTether ||
+            next.dangerAlertText != prev.dangerAlertText ||
+            next.inWarpBubble != prev.inWarpBubble ||
+            next.warpScrambleStrength != prev.warpScrambleStrength ||
+            next.dronesDeployed != prev.dronesDeployed ||
+            next.autopilotActive != prev.autopilotActive ||
+            next.oreHold != prev.oreHold ||
+            next.lootHold != prev.lootHold ||
+            (nowNs - lastUiPublishNs) >= 100_000_000L
+
+        if (shouldPublishUi) {
+            lastUiPublishNs = nowNs
+            _state.value = next
         }
     }
 
@@ -944,11 +1045,11 @@ class GameEngine(private val saveManager: SaveStorage) {
     // === USER ACTIONS ===
 
     fun selectEntity(entityId: String?) {
-        _state.update { it.copy(selectedEntityId = entityId) }
+        updateAction { it.copy(selectedEntityId = entityId) }
     }
 
     fun toggleLockEntity(entityId: String) {
-        _state.update { s ->
+        updateAction { s ->
             if (entityId in s.lockedEntityIds) {
                 s.copy(lockedEntityIds = s.lockedEntityIds - entityId)
             } else {
@@ -964,9 +1065,9 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun setFlightMode(mode: FlightMode) {
-        _state.update { s ->
+        updateAction { s ->
             if (s.flightMode == FlightMode.DOCKED || s.flightMode == FlightMode.WARPING || s.flightMode == FlightMode.JUMPING) {
-                return@update s
+                return@updateAction s
             }
             if (s.flightMode == FlightMode.ALIGNING && mode != FlightMode.ALIGNING) {
                 pendingWarpSite = null
@@ -985,11 +1086,11 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun toggleModule(slotIndex: Int) {
-        _state.update { s ->
-            if (s.flightMode == FlightMode.DOCKED || s.flightMode == FlightMode.WARPING || s.flightMode == FlightMode.JUMPING) return@update s
-            val mod = s.modules.getOrNull(slotIndex) ?: return@update s
-            val def = GameCatalog.moduleById[mod.moduleId] ?: return@update s
-            if (def.cycleSeconds <= 0f) return@update s // Passive module
+        updateAction { s ->
+            if (s.flightMode == FlightMode.DOCKED || s.flightMode == FlightMode.WARPING || s.flightMode == FlightMode.JUMPING) return@updateAction s
+            val mod = s.modules.getOrNull(slotIndex) ?: return@updateAction s
+            val def = GameCatalog.moduleById[mod.moduleId] ?: return@updateAction s
+            if (def.cycleSeconds <= 0f) return@updateAction s // Passive module
 
             val turningOn = !mod.active
             var locked = s.lockedEntityIds
@@ -1003,7 +1104,7 @@ class GameEngine(private val saveManager: SaveStorage) {
                             ?: s.entities.firstOrNull { it.id in locked && it.type == EntityType.ASTEROID }
                             ?: s.entities.filter { it.type == EntityType.ASTEROID }.minByOrNull { hypot(it.x - s.shipX, it.z - s.shipZ) }
                         if (rock == null) {
-                            return@update s.copy(logs = appendLog(s.logs, "No asteroid in range. Warp to an Asteroid Belt!", 0xFFFAAD3F))
+                            return@updateAction s.copy(logs = appendLog(s.logs, "No asteroid in range. Warp to an Asteroid Belt!", 0xFFFAAD3F))
                         }
                         if (rock.id !in locked) locked = (locked + rock.id).takeLast(s.activeShip.maxTargets)
                         selected = rock.id
@@ -1014,7 +1115,7 @@ class GameEngine(private val saveManager: SaveStorage) {
                             ?: s.entities.firstOrNull { it.id in locked && it.type == EntityType.PIRATE_RAT }
                             ?: s.entities.filter { it.type == EntityType.PIRATE_RAT }.minByOrNull { hypot(it.x - s.shipX, it.z - s.shipZ) }
                         if (rat == null) {
-                            return@update s.copy(logs = appendLog(s.logs, "No hostile target present.", 0xFFFAAD3F))
+                            return@updateAction s.copy(logs = appendLog(s.logs, "No hostile target present.", 0xFFFAAD3F))
                         }
                         if (rat.id !in locked) locked = (locked + rat.id).takeLast(s.activeShip.maxTargets)
                         selected = rat.id
@@ -1032,9 +1133,9 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun toggleDrones() {
-        _state.update { s ->
+        updateAction { s ->
             if (s.activeShip.droneBandwidth <= 0) {
-                return@update s.copy(logs = appendLog(s.logs, "${s.activeShip.name} has no drone bay.", 0xFFFAAD3F))
+                return@updateAction s.copy(logs = appendLog(s.logs, "${s.activeShip.name} has no drone bay.", 0xFFFAAD3F))
             }
             val next = !s.dronesDeployed
             s.copy(
@@ -1046,8 +1147,8 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun triggerSystemScan() {
-        _state.update { s ->
-            if (s.flightMode == FlightMode.DOCKED || s.flightMode == FlightMode.WARPING || s.flightMode == FlightMode.JUMPING || s.scanWaveProgress >= 0f) return@update s
+        updateAction { s ->
+            if (s.flightMode == FlightMode.DOCKED || s.flightMode == FlightMode.WARPING || s.flightMode == FlightMode.JUMPING || s.scanWaveProgress >= 0f) return@updateAction s
             s.copy(
                 scanWaveProgress = 0.01f,
                 logs = appendLog(s.logs, "Scanning ${s.currentSystem.name} for hidden stashes & moons...", 0xFF38BDF8)
@@ -1082,8 +1183,8 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun interactWithEntity(entityId: String) {
-        _state.update { s ->
-            val entity = s.entities.firstOrNull { it.id == entityId } ?: return@update s
+        updateAction { s ->
+            val entity = s.entities.firstOrNull { it.id == entityId } ?: return@updateAction s
             when (entity.type) {
                 EntityType.WRECK -> {
                     val lootHold = s.lootHold.toMutableMap()
@@ -1105,7 +1206,7 @@ class GameEngine(private val saveManager: SaveStorage) {
                 EntityType.STASH -> {
                     // Direct manual hack/crack progress (also accelerated by Stash Analyzer module)
                     val idx = s.entities.indexOfFirst { it.id == entityId }
-                    if (idx < 0) return@update s
+                    if (idx < 0) return@updateAction s
                     val step = 0.35f * (1f + ((s.skillLevels[SkillType.EXPLORATION] ?: 1) - 1) * 0.12f)
                     val np = (entity.crackProgress + step).coerceAtMost(1f)
                     if (np >= 1f) {
@@ -1135,10 +1236,10 @@ class GameEngine(private val saveManager: SaveStorage) {
                 EntityType.SOV_BEACON -> {
                     val ratsAlive = s.entities.any { it.type == EntityType.PIRATE_RAT }
                     if (ratsAlive) {
-                        return@update s.copy(logs = appendLog(s.logs, "Eliminate all Pirate Defenders before claiming Sovereignty!", 0xFFEF4444))
+                        return@updateAction s.copy(logs = appendLog(s.logs, "Eliminate all Pirate Defenders before claiming Sovereignty!", 0xFFEF4444))
                     }
                     val idx = s.entities.indexOfFirst { it.id == entityId }
-                    if (idx < 0) return@update s
+                    if (idx < 0) return@updateAction s
                     val sovMult = 1f + ((s.skillLevels[SkillType.SOVEREIGNTY] ?: 1) - 1) * 0.15f
                     val np = (entity.crackProgress + 0.22f * sovMult).coerceAtMost(1f)
                     if (np >= 1f) {
@@ -1161,7 +1262,7 @@ class GameEngine(private val saveManager: SaveStorage) {
                 }
                 EntityType.STATION -> dockAtStation(s)
                 EntityType.STARGATE -> {
-                    val destId = entity.targetSystemId ?: return@update s
+                    val destId = entity.targetSystemId ?: return@updateAction s
                     initiateGateJump(s, destId)
                 }
                 EntityType.MOON_NODE -> {
@@ -1173,9 +1274,9 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun warpToSite(siteId: String) {
-        _state.update { s ->
-            if (s.flightMode == FlightMode.WARPING || s.flightMode == FlightMode.JUMPING) return@update s
-            val site = s.warpSites.firstOrNull { it.id == siteId } ?: return@update s
+        updateAction { s ->
+            if (s.flightMode == FlightMode.WARPING || s.flightMode == FlightMode.JUMPING) return@updateAction s
+            val site = s.warpSites.firstOrNull { it.id == siteId } ?: return@updateAction s
 
             // If docked, undock into Citadel tether first before initiating warp
             val baseState = if (s.flightMode == FlightMode.DOCKED) {
@@ -1192,16 +1293,16 @@ class GameEngine(private val saveManager: SaveStorage) {
             } else s
 
             if (site.type == WarpSiteType.STATION && baseState.currentSiteId == site.id) {
-                return@update dockAtStation(baseState)
+                return@updateAction dockAtStation(baseState)
             }
 
             if (site.type == WarpSiteType.STARGATE && baseState.currentSiteId == site.id && site.targetSystemId != null) {
                 // Crashing/jumping through the Stargate works even while scrambled/bubbled!
-                return@update initiateGateJump(baseState, site.targetSystemId)
+                return@updateAction initiateGateJump(baseState, site.targetSystemId)
             }
 
             if (isWarpDisrupted(baseState)) {
-                return@update baseState.copy(
+                return@updateAction baseState.copy(
                     logs = appendLog(
                         baseState.logs,
                         if (baseState.inWarpBubble) "Warp Drive Disrupted! Burn outside Interdiction Bubble or crash the Stargate!"
@@ -1235,8 +1336,8 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun cancelWarp() {
-        _state.update { s ->
-            if (s.flightMode != FlightMode.ALIGNING) return@update s
+        updateAction { s ->
+            if (s.flightMode != FlightMode.ALIGNING) return@updateAction s
             pendingWarpSite = null
             pendingAutoJumpAfterWarp = null
             pendingAutoDockOnWarp = false
@@ -1348,20 +1449,20 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun dockAtCurrentStation() {
-        _state.update { s ->
+        updateAction { s ->
             if (s.flightMode == FlightMode.DOCKED) {
-                return@update s.copy(activeOverlay = ActiveOverlay.STATION)
+                return@updateAction s.copy(activeOverlay = ActiveOverlay.STATION)
             }
             val citadelSite = s.warpSites.firstOrNull { it.type == WarpSiteType.STATION }
-                ?: return@update s
+                ?: return@updateAction s
             if (s.currentSiteId == citadelSite.id) {
-                return@update dockAtStation(s)
+                return@updateAction dockAtStation(s)
             }
             if (s.flightMode == FlightMode.WARPING || s.flightMode == FlightMode.JUMPING) {
-                return@update s
+                return@updateAction s
             }
             if (isWarpDisrupted(s)) {
-                return@update s.copy(
+                return@updateAction s.copy(
                     logs = appendLog(
                         s.logs,
                         if (s.inWarpBubble) "Warp Drive Disrupted! Escape Interdiction Bubble before docking!"
@@ -1432,24 +1533,30 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun undock() {
-        _state.update { s ->
+        updateAction { s ->
             val citadelSite = s.warpSites.firstOrNull { it.type == WarpSiteType.STATION } ?: s.warpSites.first()
             val entities = generateEntitiesForSite(s.currentSystem, citadelSite, s.conqueredSystems[s.currentSystemId])
+            val nextMods = s.modules.map { m ->
+                val cat = GameCatalog.moduleById[m.moduleId]?.category
+                if (cat == ModuleCategory.SHIELD_BOOSTER) m.copy(active = true, cycleProgress = 0f) else m
+            }
             s.copy(
                 flightMode = FlightMode.IDLE,
                 currentSiteId = citadelSite.id,
                 currentSiteName = citadelSite.name,
                 entities = entities,
+                modules = nextMods,
+                dronesDeployed = s.activeShip.droneBandwidth > 0,
                 shipX = 0f, shipY = 0f, shipZ = 3.5f, shipYaw = 0f, shipSpeedMs = 0f,
                 isInCitadelTether = true,
                 activeOverlay = ActiveOverlay.NONE,
-                logs = appendLog(s.logs, "Undocked into ${citadelSite.name} Safe Tether Zone.", 0xFF22C55E)
+                logs = appendLog(s.logs, "Undocked into ${citadelSite.name} Safe Tether — Shields & Drones online.", 0xFF22C55E)
             )
         }
     }
 
     fun setHomeCitadel() {
-        _state.update { s ->
+        updateAction { s ->
             val citadelName = s.currentSystem.stationName ?: "${s.currentSystem.name} Citadel"
             s.copy(
                 homeCitadelSystemId = s.currentSystemId,
@@ -1459,9 +1566,9 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun setAutopilotDestination(targetSystemId: String) {
-        _state.update { s ->
+        updateAction { s ->
             val route = GalaxyMap.findRoute(s.currentSystemId, targetSystemId)
-            if (route.isEmpty()) return@update s
+            if (route.isEmpty()) return@updateAction s
             val targetName = GalaxyMap.systemById[targetSystemId]?.name ?: targetSystemId
             s.copy(
                 autopilotRoute = route,
@@ -1472,8 +1579,8 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun toggleAutopilot() {
-        _state.update { s ->
-            if (s.autopilotRoute.isEmpty()) return@update s
+        updateAction { s ->
+            if (s.autopilotRoute.isEmpty()) return@updateAction s
             val next = !s.autopilotActive
             if (next && s.flightMode == FlightMode.IDLE) {
                 val nextId = s.autopilotRoute.first()
@@ -1482,7 +1589,7 @@ class GameEngine(private val saveManager: SaveStorage) {
                     pendingWarpSite = gateSite
                     pendingAutoJumpAfterWarp = nextId
                     pendingAutoDockOnWarp = false
-                    return@update s.copy(
+                    return@updateAction s.copy(
                         autopilotActive = true,
                         flightMode = FlightMode.ALIGNING,
                         alignProgress = 0f,
@@ -1504,7 +1611,7 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun cancelAutopilot() {
-        _state.update { s ->
+        updateAction { s ->
             s.copy(
                 autopilotRoute = emptyList(),
                 autopilotActive = false,
@@ -1514,11 +1621,11 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun jumpNextAutopilotHop() {
-        _state.update { s ->
-            val nextId = s.autopilotRoute.firstOrNull() ?: return@update s
+        updateAction { s ->
+            val nextId = s.autopilotRoute.firstOrNull() ?: return@updateAction s
             val gateSite = s.warpSites.firstOrNull { it.type == WarpSiteType.STARGATE && it.targetSystemId == nextId }
-                ?: return@update s
-            if (s.flightMode == FlightMode.WARPING || s.flightMode == FlightMode.JUMPING) return@update s
+                ?: return@updateAction s
+            if (s.flightMode == FlightMode.WARPING || s.flightMode == FlightMode.JUMPING) return@updateAction s
 
             val baseState = if (s.flightMode == FlightMode.DOCKED) {
                 val citadelSite = s.warpSites.firstOrNull { it.type == WarpSiteType.STATION } ?: s.warpSites.first()
@@ -1534,10 +1641,10 @@ class GameEngine(private val saveManager: SaveStorage) {
             } else s
 
             if (baseState.currentSiteId == gateSite.id) {
-                return@update initiateGateJump(baseState, nextId)
+                return@updateAction initiateGateJump(baseState, nextId)
             }
             if (isWarpDisrupted(baseState)) {
-                return@update baseState.copy(
+                return@updateAction baseState.copy(
                     logs = appendLog(baseState.logs, "Warp Disrupted! Break tackle or escape bubble to reach Stargate!", 0xFFEF4444)
                 )
             }
@@ -1559,17 +1666,17 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun jumpToSystem(targetSystemId: String) {
-        _state.update { s ->
-            if (s.flightMode == FlightMode.WARPING || s.flightMode == FlightMode.JUMPING) return@update s
+        updateAction { s ->
+            if (s.flightMode == FlightMode.WARPING || s.flightMode == FlightMode.JUMPING) return@updateAction s
             val route = if (targetSystemId in s.currentSystem.connections) {
                 listOf(targetSystemId)
             } else {
                 GalaxyMap.findRoute(s.currentSystemId, targetSystemId)
             }
-            if (route.isEmpty()) return@update s
+            if (route.isEmpty()) return@updateAction s
             val nextId = route.first()
             val gateSite = s.warpSites.firstOrNull { it.type == WarpSiteType.STARGATE && it.targetSystemId == nextId }
-                ?: return@update s
+                ?: return@updateAction s
 
             val baseState = if (s.flightMode == FlightMode.DOCKED) {
                 val citadelSite = s.warpSites.firstOrNull { it.type == WarpSiteType.STATION } ?: s.warpSites.first()
@@ -1585,10 +1692,10 @@ class GameEngine(private val saveManager: SaveStorage) {
             } else s
 
             if (baseState.currentSiteId == gateSite.id) {
-                return@update initiateGateJump(baseState.copy(autopilotRoute = route, autopilotActive = route.size > 1), nextId)
+                return@updateAction initiateGateJump(baseState.copy(autopilotRoute = route, autopilotActive = route.size > 1), nextId)
             }
             if (isWarpDisrupted(baseState)) {
-                return@update baseState.copy(
+                return@updateAction baseState.copy(
                     autopilotRoute = route,
                     logs = appendLog(baseState.logs, "Route plotted, but Warp Drive is disrupted! Clear tackle/bubble first!", 0xFFEF4444)
                 )
@@ -1620,8 +1727,8 @@ class GameEngine(private val saveManager: SaveStorage) {
     // === ECONOMY, REFINING, MARKET, SHIPYARD, FITTING ===
 
     fun refineAllOres() {
-        _state.update { s ->
-            if (s.hangarOres.isEmpty()) return@update s
+        updateAction { s ->
+            if (s.hangarOres.isEmpty()) return@updateAction s
             val sovOutpostBonus = if (s.conqueredSystems[s.currentSystemId]?.hasOutpost == true) 0.08 else 0.0
             val eff = 0.52 + ((s.skillLevels[SkillType.REPROCESSING] ?: 1) - 1) * 0.04 + sovOutpostBonus
             val nextMinerals = s.hangarMinerals.toMutableMap()
@@ -1643,7 +1750,7 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun sellAllHangarItems() {
-        _state.update { s ->
+        updateAction { s ->
             val sovMarketBonus = if (s.conqueredSystems[s.currentSystemId]?.hasOutpost == true) 0.10 else 0.0
             val mult = s.currentSystem.marketPriceMultiplier + sovMarketBonus
             val oreCr = s.hangarOres.entries.sumOf { (o, q) -> (o.basePrice * q * mult).toLong() }
@@ -1651,7 +1758,7 @@ class GameEngine(private val saveManager: SaveStorage) {
             val moonCr = s.hangarMoonOres.entries.sumOf { (m, q) -> (m.basePrice * q * mult).toLong() }
             val lootCr = s.hangarLoot.entries.sumOf { (l, q) -> (l.basePrice * q * mult).toLong() }
             val total = oreCr + minCr + moonCr + lootCr
-            if (total <= 0L) return@update s
+            if (total <= 0L) return@updateAction s
             s.copy(
                 credits = s.credits + total,
                 hangarOres = emptyMap(),
@@ -1670,11 +1777,11 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun buyShip(shipId: String) {
-        _state.update { s ->
-            val ship = GameCatalog.shipById[shipId] ?: return@update s
-            if (shipId in s.ownedShipIds) return@update switchShipInternal(s, shipId)
+        updateAction { s ->
+            val ship = GameCatalog.shipById[shipId] ?: return@updateAction s
+            if (shipId in s.ownedShipIds) return@updateAction switchShipInternal(s, shipId)
             if (s.credits < ship.price) {
-                return@update s.copy(logs = appendLog(s.logs, "Insufficient credits for ${ship.name} (need ${formatCr(ship.price)}).", 0xFFEF4444))
+                return@updateAction s.copy(logs = appendLog(s.logs, "Insufficient credits for ${ship.name} (need ${formatCr(ship.price)}).", 0xFFEF4444))
             }
             val next = s.copy(
                 credits = s.credits - ship.price,
@@ -1687,12 +1794,12 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun manufactureShip(shipId: String) {
-        _state.update { s ->
-            val ship = GameCatalog.shipById[shipId] ?: return@update s
-            if (ship.mineralBuildCost.isEmpty() || shipId in s.ownedShipIds) return@update s
+        updateAction { s ->
+            val ship = GameCatalog.shipById[shipId] ?: return@updateAction s
+            if (ship.mineralBuildCost.isEmpty() || shipId in s.ownedShipIds) return@updateAction s
             val canBuild = ship.mineralBuildCost.all { (min, req) -> (s.hangarMinerals[min] ?: 0) >= req }
             if (!canBuild) {
-                return@update s.copy(logs = appendLog(s.logs, "Not enough refined minerals in Hangar to manufacture ${ship.name}.", 0xFFEF4444))
+                return@updateAction s.copy(logs = appendLog(s.logs, "Not enough refined minerals in Hangar to manufacture ${ship.name}.", 0xFFEF4444))
             }
             val nextMin = s.hangarMinerals.toMutableMap()
             ship.mineralBuildCost.forEach { (min, req) ->
@@ -1710,7 +1817,7 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun switchShip(shipId: String) {
-        _state.update { s -> switchShipInternal(s, shipId) }
+        updateAction { s -> switchShipInternal(s, shipId) }
     }
 
     private fun switchShipInternal(s: GameState, shipId: String): GameState {
@@ -1722,7 +1829,8 @@ class GameEngine(private val saveManager: SaveStorage) {
         val capBonus = 1f + ((s.skillLevels[SkillType.CAPACITOR] ?: 1) - 1) * 0.08f
         return s.copy(
             activeShipId = shipId,
-            modules = fitting.mapIndexed { idx, m -> FittedModuleState(idx, m) },
+            modules = buildInitialModules(fitting),
+            dronesDeployed = ship.droneBandwidth > 0,
             maxShield = ship.maxShield * shieldBonus,
             shield = ship.maxShield * shieldBonus,
             maxArmor = ship.maxArmor * armorBonus,
@@ -1736,14 +1844,14 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun buyAndFitModule(moduleId: String) {
-        _state.update { s ->
-            val mod = GameCatalog.moduleById[moduleId] ?: return@update s
+        updateAction { s ->
+            val mod = GameCatalog.moduleById[moduleId] ?: return@updateAction s
             val ship = s.activeShip
             if (mod.requiresBarge && ship.shipClass != ShipClass.MINING_BARGE && ship.shipClass != ShipClass.EXHUMER) {
-                return@update s.copy(logs = appendLog(s.logs, "${mod.name} requires a Mining Barge or Exhumer!", 0xFFEF4444))
+                return@updateAction s.copy(logs = appendLog(s.logs, "${mod.name} requires a Mining Barge or Exhumer!", 0xFFEF4444))
             }
             if (s.credits < mod.price) {
-                return@update s.copy(logs = appendLog(s.logs, "Need ${formatCr(mod.price)} to buy ${mod.name}.", 0xFFEF4444))
+                return@updateAction s.copy(logs = appendLog(s.logs, "Need ${formatCr(mod.price)} to buy ${mod.name}.", 0xFFEF4444))
             }
             val currentFit = (s.shipFittings[ship.id] ?: ship.defaultModules).toMutableList()
             val slotCount = when (mod.slot) {
@@ -1774,15 +1882,15 @@ class GameEngine(private val saveManager: SaveStorage) {
     // === MOON FARMING ===
 
     fun deployMoonExtractor(systemId: String, moon: MoonDef) {
-        _state.update { s ->
-            if (s.moonExtractors.containsKey(moon.id)) return@update s
+        updateAction { s ->
+            if (s.moonExtractors.containsKey(moon.id)) return@updateAction s
             val maxExt = s.skillLevels[SkillType.MOON_HARVESTING] ?: 1
             if (s.moonExtractors.size >= maxExt) {
-                return@update s.copy(logs = appendLog(s.logs, "Max Moon Extractors reached ($maxExt). Train Moon Harvesting skill!", 0xFFFAAD3F))
+                return@updateAction s.copy(logs = appendLog(s.logs, "Max Moon Extractors reached ($maxExt). Train Moon Harvesting skill!", 0xFFFAAD3F))
             }
             val cost = 500_000L
             if (s.credits < cost) {
-                return@update s.copy(logs = appendLog(s.logs, "Moon Extractor costs ${formatCr(cost)}.", 0xFFEF4444))
+                return@updateAction s.copy(logs = appendLog(s.logs, "Moon Extractor costs ${formatCr(cost)}.", 0xFFEF4444))
             }
             val ex = MoonExtractorState(
                 moonId = moon.id,
@@ -1805,12 +1913,12 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun upgradeMoonExtractor(moonId: String) {
-        _state.update { s ->
-            val ex = s.moonExtractors[moonId] ?: return@update s
-            if (ex.level >= 5) return@update s
+        updateAction { s ->
+            val ex = s.moonExtractors[moonId] ?: return@updateAction s
+            if (ex.level >= 5) return@updateAction s
             val cost = 750_000L * ex.level
             if (s.credits < cost) {
-                return@update s.copy(logs = appendLog(s.logs, "Upgrade costs ${formatCr(cost)}.", 0xFFEF4444))
+                return@updateAction s.copy(logs = appendLog(s.logs, "Upgrade costs ${formatCr(cost)}.", 0xFFEF4444))
             }
             val upgraded = ex.copy(
                 level = ex.level + 1,
@@ -1825,9 +1933,9 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun collectMoonExtractor(moonId: String) {
-        _state.update { s ->
-            val ex = s.moonExtractors[moonId] ?: return@update s
-            if (ex.storedUnits <= 0) return@update s
+        updateAction { s ->
+            val ex = s.moonExtractors[moonId] ?: return@updateAction s
+            if (ex.storedUnits <= 0) return@updateAction s
             val nextHangarMoons = s.hangarMoonOres.toMutableMap()
             nextHangarMoons[ex.oreType] = (nextHangarMoons[ex.oreType] ?: 0) + ex.storedUnits
             val estVal = ex.oreType.basePrice * ex.storedUnits
@@ -1842,29 +1950,29 @@ class GameEngine(private val saveManager: SaveStorage) {
     // === CONQUEST UPGRADES ===
 
     fun upgradeConqueredSystem(systemId: String, upgradeType: String) {
-        _state.update { s ->
-            val cs = s.conqueredSystems[systemId] ?: return@update s
+        updateAction { s ->
+            val cs = s.conqueredSystems[systemId] ?: return@updateAction s
             val (cost, nextCs, label) = when (upgradeType) {
                 "outpost" -> {
-                    if (cs.hasOutpost) return@update s
+                    if (cs.hasOutpost) return@updateAction s
                     Triple(12_000_000L, cs.copy(hasOutpost = true), "Sovereign Outpost Station")
                 }
                 "ore" -> {
-                    if (cs.oreUpgradeLevel >= 3) return@update s
+                    if (cs.oreUpgradeLevel >= 3) return@updateAction s
                     Triple(4_000_000L * (cs.oreUpgradeLevel + 1), cs.copy(oreUpgradeLevel = cs.oreUpgradeLevel + 1), "Ore Richness Array Lv ${cs.oreUpgradeLevel + 1}")
                 }
                 "anomaly" -> {
-                    if (cs.anomalyUpgradeLevel >= 3) return@update s
+                    if (cs.anomalyUpgradeLevel >= 3) return@updateAction s
                     Triple(4_500_000L * (cs.anomalyUpgradeLevel + 1), cs.copy(anomalyUpgradeLevel = cs.anomalyUpgradeLevel + 1), "Anomaly Hub Lv ${cs.anomalyUpgradeLevel + 1}")
                 }
                 "defense" -> {
-                    if (cs.defenseLevel >= 3) return@update s
+                    if (cs.defenseLevel >= 3) return@updateAction s
                     Triple(3_500_000L * (cs.defenseLevel + 1), cs.copy(defenseLevel = cs.defenseLevel + 1), "Defense Grid Lv ${cs.defenseLevel + 1}")
                 }
-                else -> return@update s
+                else -> return@updateAction s
             }
             if (s.credits < cost) {
-                return@update s.copy(logs = appendLog(s.logs, "Need ${formatCr(cost)} to build $label.", 0xFFEF4444))
+                return@updateAction s.copy(logs = appendLog(s.logs, "Need ${formatCr(cost)} to build $label.", 0xFFEF4444))
             }
             val nextConq = s.conqueredSystems + (systemId to nextCs)
             val sites = if (s.currentSystemId == systemId) generateSitesForSystem(s.currentSystem, nextCs) else s.warpSites
@@ -1880,9 +1988,9 @@ class GameEngine(private val saveManager: SaveStorage) {
     // === SKILLS & SETTINGS ===
 
     fun startSkillTraining(skill: SkillType) {
-        _state.update { s ->
+        updateAction { s ->
             val currentLvl = s.skillLevels[skill] ?: 1
-            if (currentLvl >= 5) return@update s
+            if (currentLvl >= 5) return@updateAction s
             val targetLvl = currentLvl + 1
             val durationSec = skill.baseTrainSeconds * (1L shl (targetLvl - 1)) * (targetLvl - 1)
             val endsAt = System.currentTimeMillis() + durationSec * 1000L
@@ -1894,11 +2002,11 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun setOverlay(overlay: ActiveOverlay) {
-        _state.update { it.copy(activeOverlay = overlay) }
+        updateAction { it.copy(activeOverlay = overlay) }
     }
 
     fun updateSettings(transform: (GameSettings) -> GameSettings) {
-        _state.update { s ->
+        updateAction { s ->
             val next = s.copy(settings = transform(s.settings))
             saveManager.save(next)
             next

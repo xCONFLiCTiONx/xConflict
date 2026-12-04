@@ -42,6 +42,15 @@ class SpaceGLRenderer(
     private var startTimeNs = System.nanoTime()
     private var lastFrameNs = System.nanoTime()
 
+    // Render-side ship pose smoothing to eliminate scheduler/VSync phase beat
+    private var renderShipX = 0f
+    private var renderShipY = 0f
+    private var renderShipZ = 0f
+    private var renderShipYaw = 0f
+    private var renderShipInitialized = false
+    private var lastRenderedSiteId: String? = null
+    private var lastRenderedSystemId: String? = null
+
     // Shader programs
     private var bgProgram = 0
     private var pbrProgram = 0
@@ -155,24 +164,48 @@ class SpaceGLRenderer(
     override fun onDrawFrame(gl: GL10?) {
         val state = stateProvider()
 
-        // Battery-friendly FPS governor
+        // Battery-friendly FPS governor (only sleep when explicitly capped below 55 FPS; let native VSync pace 60 FPS)
         val effectiveFps = when {
             state.settings.batterySaver && state.flightMode == FlightMode.DOCKED -> 18
             state.settings.batterySaver && state.activeOverlay != ActiveOverlay.NONE -> 20
             else -> state.settings.targetFps.coerceIn(24, 60)
         }
-        val targetFrameNs = 1_000_000_000L / effectiveFps
-        val nowNs = System.nanoTime()
-        val elapsedNs = nowNs - lastFrameNs
-        if (elapsedNs < targetFrameNs) {
-            val sleepMs = (targetFrameNs - elapsedNs) / 1_000_000L
-            if (sleepMs > 1L) {
-                try { Thread.sleep(sleepMs) } catch (_: InterruptedException) {}
+        if (effectiveFps < 55) {
+            val targetFrameNs = 1_000_000_000L / effectiveFps
+            val nowNs = System.nanoTime()
+            val elapsedNs = nowNs - lastFrameNs
+            if (elapsedNs < targetFrameNs) {
+                val sleepMs = (targetFrameNs - elapsedNs) / 1_000_000L
+                if (sleepMs > 1L) {
+                    try { Thread.sleep(sleepMs) } catch (_: InterruptedException) {}
+                }
             }
         }
         val frameDt = ((System.nanoTime() - lastFrameNs) / 1_000_000_000f).coerceIn(0.004f, 0.08f)
         lastFrameNs = System.nanoTime()
         val timeSec = (lastFrameNs - startTimeNs) / 1_000_000_000f
+
+        // Micro-smooth ship kinematics across VSync vs simulation phase
+        val shouldSnapShip = !renderShipInitialized ||
+            state.currentSiteId != lastRenderedSiteId ||
+            state.currentSystemId != lastRenderedSystemId ||
+            state.flightMode == FlightMode.DOCKED ||
+            hypot(state.shipX - renderShipX, state.shipZ - renderShipZ) > 6f
+        if (shouldSnapShip) {
+            renderShipX = state.shipX
+            renderShipY = state.shipY
+            renderShipZ = state.shipZ
+            renderShipYaw = state.shipYaw
+            renderShipInitialized = true
+            lastRenderedSiteId = state.currentSiteId
+            lastRenderedSystemId = state.currentSystemId
+        } else {
+            val shipAlpha = 1f - exp(-frameDt * 26f)
+            renderShipX += (state.shipX - renderShipX) * shipAlpha
+            renderShipY += (state.shipY - renderShipY) * shipAlpha
+            renderShipZ += (state.shipZ - renderShipZ) * shipAlpha
+            renderShipYaw = lerpAngle(renderShipYaw, state.shipYaw, shipAlpha)
+        }
 
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
@@ -208,9 +241,9 @@ class SpaceGLRenderer(
         }
 
         val shake = if (isWarping || isJumping) (sin(timeSec * 42f) * 0.045f) else 0f
-        val focusX = state.shipX + (if (isDockedShowcase) 3.6f else 0f) + shake
-        val focusY = state.shipY + shake * 0.5f
-        val focusZ = state.shipZ - (if (isDockedShowcase) 4.8f else 0f)
+        val focusX = renderShipX + (if (isDockedShowcase) 3.6f else 0f) + shake
+        val focusY = renderShipY + shake * 0.5f
+        val focusZ = renderShipZ - (if (isDockedShowcase) 4.8f else 0f)
         val eyeX = focusX + cameraDist * cos(cameraPitch) * sin(cameraYaw)
         val eyeY = focusY + cameraDist * sin(cameraPitch)
         val eyeZ = focusZ + cameraDist * cos(cameraPitch) * cos(cameraYaw)
@@ -279,9 +312,9 @@ class SpaceGLRenderer(
         }
         drawPbrMesh(
             mesh = shipMesh,
-            x = state.shipX, y = state.shipY, z = state.shipZ,
+            x = renderShipX, y = renderShipY, z = renderShipZ,
             scaleX = shipScale, scaleY = shipScale, scaleZ = shipScale,
-            rotY = state.shipYaw,
+            rotY = renderShipYaw,
             sunX = sx, sunY = sy, sunZ = sz,
             nr = sys.nebulaR, ng = sys.nebulaG, nb = sys.nebulaB,
             eyeX = eyeX, eyeY = eyeY, eyeZ = eyeZ,
@@ -298,9 +331,9 @@ class SpaceGLRenderer(
                 val a = timeSec * 1.9f + d * (2f * PI.toFloat() / state.activeShip.droneBandwidth)
                 drawPbrMesh(
                     mesh = droneMesh,
-                    x = state.shipX + cos(a) * 2.5f,
-                    y = state.shipY + 0.55f + sin(a * 2f) * 0.22f,
-                    z = state.shipZ + sin(a) * 2.5f,
+                    x = renderShipX + cos(a) * 2.5f,
+                    y = renderShipY + 0.55f + sin(a * 2f) * 0.22f,
+                    z = renderShipZ + sin(a) * 2.5f,
                     scaleX = 0.42f, scaleY = 0.42f, scaleZ = 0.42f,
                     rotY = -a,
                     sunX = sx, sunY = sy, sunZ = sz,
@@ -334,7 +367,7 @@ class SpaceGLRenderer(
                         )
                     }
                     EntityType.PIRATE_RAT -> {
-                        val yaw = atan2(state.shipX - e.x, state.shipZ - e.z)
+                        val yaw = atan2(renderShipX - e.x, renderShipZ - e.z)
                         val pMesh = when (e.shipShapeId) {
                             5 -> pirateDreadMesh
                             4 -> pirateCruiserMesh
@@ -447,8 +480,8 @@ class SpaceGLRenderer(
                 }
 
                 // Project entity to 2D screen space for HUD tactical brackets & tap picking
-                val proj = projectToScreen(e.x, e.y, e.z, state.shipX, state.shipY, state.shipZ)
-                projectedList.add(ProjectedEntity(e.id, proj.first, proj.second, proj.third, hypot(e.x - state.shipX, e.z - state.shipZ)))
+                val proj = projectToScreen(e.x, e.y, e.z, renderShipX, renderShipY, renderShipZ)
+                projectedList.add(ProjectedEntity(e.id, proj.first, proj.second, proj.third, hypot(e.x - renderShipX, e.z - renderShipZ)))
             }
         }
         projectedEntities = projectedList
@@ -456,8 +489,8 @@ class SpaceGLRenderer(
         // 5. Subtle Tactical Ecliptic & Safe Tether Perimeter Rings (Line pass)
         if (!isWarping && !isJumping) {
             if (state.flightMode != FlightMode.DOCKED) {
-                drawCircleRing(state.shipX, state.shipY - 0.55f, state.shipZ, 5.5f, 0.95f, 0.52f, 0.14f, 0.24f, 1.4f)
-                drawCircleRing(state.shipX, state.shipY - 0.55f, state.shipZ, 11.5f, 0.40f, 0.65f, 0.85f, 0.16f, 1.1f)
+                drawCircleRing(renderShipX, renderShipY - 0.55f, renderShipZ, 5.5f, 0.95f, 0.52f, 0.14f, 0.24f, 1.4f)
+                drawCircleRing(renderShipX, renderShipY - 0.55f, renderShipZ, 11.5f, 0.40f, 0.65f, 0.85f, 0.16f, 1.1f)
             }
             if (state.isInCitadelTether) {
                 val citadel = state.entities.firstOrNull { it.type == EntityType.STATION }
@@ -506,14 +539,32 @@ class SpaceGLRenderer(
         val pB = 1.0f
         drawFxMesh(
             mesh = thrusterMesh,
-            x = state.shipX - sin(state.shipYaw) * (0.95f * shipScale),
-            y = state.shipY,
-            z = state.shipZ - cos(state.shipYaw) * (0.95f * shipScale),
+            x = renderShipX - sin(renderShipYaw) * (0.95f * shipScale),
+            y = renderShipY,
+            z = renderShipZ - cos(renderShipYaw) * (0.95f * shipScale),
             scaleX = 0.55f * shipScale, scaleY = 0.55f * shipScale, scaleZ = thrustLen * plumeFlicker,
-            rotY = state.shipYaw,
+            rotY = renderShipYaw,
             r = pR, g = pG, b = pB,
             alpha = 0.75f, mode = 0, timeSec = timeSec, eyeX = eyeX, eyeY = eyeY, eyeZ = eyeZ
         )
+
+        // 6b2. Active 3D Energy Shield Shell around Player Ship
+        val shieldBoosterOn = state.modules.any {
+            it.active && GameCatalog.moduleById[it.moduleId]?.category == ModuleCategory.SHIELD_BOOSTER
+        }
+        if (state.shield > 1f && !isWarping && !isJumping && (shieldBoosterOn || state.shield < state.maxShield * 0.99f)) {
+            val takingHits = state.shield < state.maxShield * 0.98f
+            val shieldPulse = if (takingHits) (0.30f + 0.14f * sin(timeSec * 8f)) else (0.18f + 0.04f * sin(timeSec * 2.5f))
+            val shieldR = shipScale * 1.48f
+            drawFxMesh(
+                mesh = sphereMesh,
+                x = renderShipX, y = renderShipY, z = renderShipZ,
+                scaleX = shieldR, scaleY = shieldR * 0.68f, scaleZ = shieldR * 1.12f,
+                rotY = renderShipYaw,
+                r = 0.20f, g = 0.86f, b = 1.00f,
+                alpha = shieldPulse, mode = 1, timeSec = timeSec, eyeX = eyeX, eyeY = eyeY, eyeZ = eyeZ
+            )
+        }
 
         if (!isWarping && !isJumping) {
             for (e in state.entities) {
@@ -547,9 +598,15 @@ class SpaceGLRenderer(
 
             // 6c. Volumetric Camera-Billboarded Beams (Mining, Weapons, Drones, Citadel Tether)
             for (b in state.beams) {
+                val bx1 = if (b.id.startsWith("mine_")) renderShipX else b.fromX
+                val by1 = if (b.id.startsWith("mine_")) renderShipY else b.fromY
+                val bz1 = if (b.id.startsWith("mine_")) renderShipZ else b.fromZ
+                val bx2 = if (b.id == "tether") renderShipX else b.toX
+                val by2 = if (b.id == "tether") renderShipY else b.toY
+                val bz2 = if (b.id == "tether") renderShipZ else b.toZ
                 drawBillboardBeam(
-                    b.fromX, b.fromY, b.fromZ,
-                    b.toX, b.toY, b.toZ,
+                    bx1, by1, bz1,
+                    bx2, by2, bz2,
                     b.r, b.g, b.b,
                     halfWidth = if (b.isMining) 0.14f else 0.10f,
                     timeSec = timeSec,
@@ -584,7 +641,7 @@ class SpaceGLRenderer(
                 val r = 2f + state.scanWaveProgress * 34f
                 drawFxMesh(
                     mesh = sphereMesh,
-                    x = state.shipX, y = state.shipY, z = state.shipZ,
+                    x = renderShipX, y = renderShipY, z = renderShipZ,
                     scaleX = r, scaleY = r * 0.35f, scaleZ = r,
                     r = 0.22f, g = 0.86f, b = 1.0f,
                     alpha = (1f - state.scanWaveProgress) * 0.45f,
@@ -599,6 +656,13 @@ class SpaceGLRenderer(
         // Restore default blending & depth write
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         GLES30.glDepthMask(true)
+    }
+
+    private fun lerpAngle(a: Float, b: Float, t: Float): Float {
+        var diff = (b - a) % (2f * PI.toFloat())
+        if (diff > PI.toFloat()) diff -= 2f * PI.toFloat()
+        if (diff < -PI.toFloat()) diff += 2f * PI.toFloat()
+        return a + diff * t.coerceIn(0f, 1f)
     }
 
     private fun projectToScreen(wx: Float, wy: Float, wz: Float, shipX: Float, shipY: Float, shipZ: Float): Triple<Float, Float, Boolean> {

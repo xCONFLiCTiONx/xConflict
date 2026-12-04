@@ -7,6 +7,7 @@ import com.xconflict.game.model.FlightMode
 import com.xconflict.game.model.GalaxyMap
 import com.xconflict.game.model.GameCatalog
 import com.xconflict.game.model.GameState
+import com.xconflict.game.model.ModuleCategory
 import com.xconflict.game.model.OreType
 import org.junit.Assert.*
 import org.junit.Test
@@ -76,6 +77,22 @@ class GalaxyAndEconomyTest {
             assertEquals("helios_prime", afterRequest.currentSystemId)
             assertEquals(FlightMode.ALIGNING, afterRequest.flightMode)
             assertEquals(listOf("solaris_gate"), afterRequest.autopilotRoute)
+        } finally {
+            engine.shutdown()
+        }
+    }
+
+    @Test
+    fun starterShipStartsWithActiveShieldAndDeployedDrones() {
+        val engine = GameEngine(InMemorySaveStorage())
+        try {
+            val s = engine.state.value
+            assertTrue("Expected starter ship to have >= 2 drones", s.activeShip.droneBandwidth >= 2)
+            assertTrue("Expected drones deployed by default", s.dronesDeployed)
+            val shieldActive = s.modules.any { m ->
+                m.active && GameCatalog.moduleById[m.moduleId]?.category == ModuleCategory.SHIELD_BOOSTER
+            }
+            assertTrue("Expected Shield Booster active by default", shieldActive)
         } finally {
             engine.shutdown()
         }

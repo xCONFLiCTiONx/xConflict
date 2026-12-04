@@ -183,7 +183,7 @@ data class GameState(
         "corvette_drifter" to GameCatalog.shipById["corvette_drifter"]!!.defaultModules
     ),
     val modules: List<FittedModuleState> = emptyList(),
-    val dronesDeployed: Boolean = false,
+    val dronesDeployed: Boolean = true,
 
     // Ship live telemetry
     val flightMode: FlightMode = FlightMode.IDLE,

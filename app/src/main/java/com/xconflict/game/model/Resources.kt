@@ -137,7 +137,7 @@ enum class SkillType(
     ARMOR_OPS("Armor Repair", "Defense", "Increases max armor HP & repairer output by +8% per level.", 60L, "+8% Armor & Rep"),
     CAPACITOR("Capacitor Mgmt", "Engineering", "Increases capacitor capacity & recharge by +8% per level.", 60L, "+8% Cap & Recharge"),
     EXPLORATION("Astrometrics", "Exploration", "Improves system scan speed & stash loot value by +12% per level.", 75L, "+12% Scan & Loot"),
-    SOVEREIGNTY("Sovereignty Command", "Conquest", "Boosts Null-Sec conquest speed & tax income by +15% per level.", 180L, "+15% Sov Speed & Tax"),
+    SOVEREIGNTY("Sovereignty Command", "Conquest", "Boosts Low-Sec & Null-Sec conquest speed & tax income by +15% per level.", 180L, "+15% Sov Speed & Tax"),
     MANUFACTURING("Industrial Production", "Industry", "Boosts crafted item sell value (+10%/lvl), speeds build time (-10%/lvl), and unlocks +1 crafting slot per level.", 90L, "+10% Profit, -10% Time, +1 Slot"),
     NEURAL_MULTITASKING("Neural Multitasking", "Engineering", "Train multiple skills simultaneously: unlocks 1 concurrent skill slot per level (max 5 total).", 110L, "+1 Skill Slot (Max 5)")
 }

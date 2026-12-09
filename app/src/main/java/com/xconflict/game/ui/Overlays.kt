@@ -860,7 +860,7 @@ private fun StationOverlay(state: GameState, engine: GameEngine) {
                                     Text("SOVEREIGNTY & DEFENSE STATUS", color = XColors.OrangeBright, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                                     Text(
                                         if (sov != null) "Owned by You • Outpost: ${if (sov.hasOutpost) "Active (+8% Refine, +10% Market)" else "None"} • Gate Defense Lv ${sov.defenseLevel}/3"
-                                        else "Unclaimed Null-Sec System — Capture the Sovereignty Beacon to upgrade Citadel bonuses & cut gatecamp risk.",
+                                        else "Unclaimed ${if (sys.security > 0.0) "Low-Sec" else "Null-Sec"} System — Capture the Sovereignty Beacon to upgrade Citadel bonuses & cut gatecamp risk.",
                                         color = XColors.TextMuted,
                                         fontSize = 10.sp
                                     )
@@ -1130,7 +1130,7 @@ private fun StarMapOverlay(state: GameState, engine: GameEngine) {
                         if (selectedSys.isConquerable) {
                             val owned = state.conqueredSystems.containsKey(selectedSys.id)
                             Text(
-                                if (owned) "Sovereignty: OWNED BY YOU" else "Sovereignty: Unclaimed Null-Sec",
+                                if (owned) "Sovereignty: OWNED BY YOU" else "Sovereignty: Unclaimed ${if (selectedSys.security > 0.0) "Low-Sec" else "Null-Sec"}",
                                 color = if (owned) XColors.Orange else XColors.Purple,
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Bold
@@ -1322,7 +1322,7 @@ private fun MoonFarmingOverlay(state: GameState, engine: GameEngine) {
 private fun ConquestOverlay(state: GameState, engine: GameEngine) {
     Column(modifier = Modifier.fillMaxSize()) {
         OverlayHeader(
-            title = "NULL-SEC CONQUEST & SOVEREIGNTY",
+            title = "LOW-SEC & NULL-SEC CONQUEST",
             subtitle = "Conquered Systems: ${state.conqueredSystems.size} / ${GalaxyMap.systems.count { it.isConquerable }}",
             credits = state.credits,
             icon = Icons.Rounded.Shield,
@@ -1336,7 +1336,7 @@ private fun ConquestOverlay(state: GameState, engine: GameEngine) {
                 item {
                     TacticalGlassSurface(cornerRadius = 10.dp) {
                         Text(
-                            text = "You have not conquered any Null-Sec systems yet. Travel to any Null-Sec system (0.0 to -1.0), warp to its Sovereignty Conquest Beacon, defeat the pirate defenders, and claim sovereignty!",
+                            text = "You have not conquered any systems yet. Travel to any Low-Sec (0.4 to 0.1) or Null-Sec (0.0 to -1.0) system, warp to its Sovereignty Conquest Beacon, defeat the pirate defenders, and claim sovereignty!",
                             color = XColors.TextMuted,
                             fontSize = 11.5.sp,
                             modifier = Modifier.padding(14.dp)

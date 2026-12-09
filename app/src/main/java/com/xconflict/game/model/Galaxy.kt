@@ -39,7 +39,7 @@ data class StarSystemDef(
             else -> SecurityBand.NULL_SEC
         }
 
-    val isConquerable: Boolean get() = security <= 0.0
+    val isConquerable: Boolean get() = security <= 0.4
 
     fun availableOres(): List<OreType> = OreType.entries.filter {
         security >= it.minSec - 0.01 && security <= it.maxSec + 0.01

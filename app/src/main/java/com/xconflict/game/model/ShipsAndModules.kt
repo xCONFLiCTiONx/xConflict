@@ -159,7 +159,7 @@ object GameCatalog {
         ModuleDef(
             "entosis_mk1", "Sovereignty Entosis Link", "SOV", ModuleSlotType.MID, ModuleCategory.ENTOSIS_LINK,
             price = 2_500_000L, cycleSeconds = 10.0f, capCost = 35f, rangeKm = 25f, powerValue = 2.0f,
-            description = "Doubles Null-Sec sovereignty capture speed on cleared beacons."
+            description = "Doubles Low-Sec & Null-Sec sovereignty capture speed on cleared beacons."
         ),
 
         // Low Slots

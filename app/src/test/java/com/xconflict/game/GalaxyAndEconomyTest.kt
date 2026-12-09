@@ -53,10 +53,12 @@ class GalaxyAndEconomyTest {
     @Test
     fun highSecAndNullSecHaveDistinctOres() {
         val high = GalaxyMap.systemById["helios_prime"]!!
+        val low = GalaxyMap.systemById["cinder_entry"]!!
         val deepNull = GalaxyMap.systemById["apex_throne"]!!
         assertTrue(OreType.FELDSPAR in high.availableOres())
         assertFalse(OreType.MERCOXIT in high.availableOres())
         assertTrue(OreType.MERCOXIT in deepNull.availableOres())
+        assertTrue("Expected Low-Sec systems to be conquerable", low.isConquerable)
         assertTrue(deepNull.isConquerable)
         assertFalse(high.isConquerable)
     }

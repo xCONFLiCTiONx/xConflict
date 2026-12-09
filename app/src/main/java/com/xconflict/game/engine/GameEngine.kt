@@ -1164,13 +1164,27 @@ class GameEngine(private val saveManager: SaveStorage) {
                                 )
                                 val killRes = applyDamageToRat(entities, rat.id, dmg, explosions, lockedIds)
                                 if (killRes != null) {
-                                    credits += killRes.bountyCr
+                                    var earned = killRes.bountyCr
+                                    logs = appendLog(logs, "Destroyed ${killRes.name}! Bounty: +${formatCr(killRes.bountyCr)}", 0xFF22C55E)
+                                    // Site Clear Escalation Bonus when clearing the final rat of a Combat Anomaly!
+                                    if (s.currentSiteId.startsWith("anom_") && entities.none { it.type == EntityType.PIRATE_RAT }) {
+                                        val siteTier = s.warpSites.firstOrNull { it.id == s.currentSiteId }?.difficultyTier ?: 2
+                                        val clearBonus = 45_000L * siteTier * siteTier
+                                        earned += clearBonus
+                                        if (siteTier >= 3) {
+                                            val drop = if (siteTier >= 4 && Random.nextFloat() < 0.45f) LootItemType.FACTION_DATACORE else LootItemType.ANCIENT_CORE
+                                            lootHold[drop] = (lootHold[drop] ?: 0) + 1
+                                            logs = appendLog(logs, "ANOMALY CLEARED! Bonus: +${formatCr(clearBonus)} + 1x ${drop.displayName}!", 0xFFFAAD3F)
+                                        } else {
+                                            logs = appendLog(logs, "ANOMALY CLEARED! Completion Bonus: +${formatCr(clearBonus)}!", 0xFFFAAD3F)
+                                        }
+                                    }
+                                    credits += earned
                                     wealth = wealth.copy(
-                                        lifetimeRattingCr = wealth.lifetimeRattingCr + killRes.bountyCr,
-                                        sessionEarnedCr = wealth.sessionEarnedCr + killRes.bountyCr,
+                                        lifetimeRattingCr = wealth.lifetimeRattingCr + earned,
+                                        sessionEarnedCr = wealth.sessionEarnedCr + earned,
                                         totalRatsDestroyed = wealth.totalRatsDestroyed + 1
                                     )
-                                    logs = appendLog(logs, "Destroyed ${killRes.name}! Bounty: +${formatCr(killRes.bountyCr)}", 0xFF22C55E)
                                 }
                             }
                         }
@@ -1260,13 +1274,26 @@ class GameEngine(private val saveManager: SaveStorage) {
                         )
                         val killRes = applyDamageToRat(entities, targetRat.id, dmg, explosions, lockedIds)
                         if (killRes != null) {
-                            credits += killRes.bountyCr
+                            var earned = killRes.bountyCr
+                            logs = appendLog(logs, "Drones destroyed ${killRes.name}! +${formatCr(killRes.bountyCr)}", 0xFF22C55E)
+                            if (s.currentSiteId.startsWith("anom_") && entities.none { it.type == EntityType.PIRATE_RAT }) {
+                                val siteTier = s.warpSites.firstOrNull { it.id == s.currentSiteId }?.difficultyTier ?: 2
+                                val clearBonus = 45_000L * siteTier * siteTier
+                                earned += clearBonus
+                                if (siteTier >= 3) {
+                                    val drop = if (siteTier >= 4 && Random.nextFloat() < 0.45f) LootItemType.FACTION_DATACORE else LootItemType.ANCIENT_CORE
+                                    lootHold[drop] = (lootHold[drop] ?: 0) + 1
+                                    logs = appendLog(logs, "ANOMALY CLEARED! Bonus: +${formatCr(clearBonus)} + 1x ${drop.displayName}!", 0xFFFAAD3F)
+                                } else {
+                                    logs = appendLog(logs, "ANOMALY CLEARED! Completion Bonus: +${formatCr(clearBonus)}!", 0xFFFAAD3F)
+                                }
+                            }
+                            credits += earned
                             wealth = wealth.copy(
-                                lifetimeRattingCr = wealth.lifetimeRattingCr + killRes.bountyCr,
-                                sessionEarnedCr = wealth.sessionEarnedCr + killRes.bountyCr,
+                                lifetimeRattingCr = wealth.lifetimeRattingCr + earned,
+                                sessionEarnedCr = wealth.sessionEarnedCr + earned,
                                 totalRatsDestroyed = wealth.totalRatsDestroyed + 1
                             )
-                            logs = appendLog(logs, "Drones destroyed ${killRes.name}! +${formatCr(killRes.bountyCr)}", 0xFF22C55E)
                         }
                     } else {
                         val lockedRock = entities.firstOrNull { it.id in lockedIds && it.type == EntityType.ASTEROID }
@@ -1586,11 +1613,12 @@ class GameEngine(private val saveManager: SaveStorage) {
             entities.removeAt(idx)
             lockedIds.remove(rat.id)
             explosions.add(ExplosionVfx(rat.x, rat.y, rat.z, rat.radius * 2.5f, 1.0f, 0.55f, 0.15f, 0f, 1.1f))
-            // Spawn lootable wreck
+            // Spawn lootable wreck with rewarding Low-Sec & Null-Sec salvage
             val loot = mutableMapOf<LootItemType, Int>()
-            if (Random.nextFloat() < 0.72f) loot[LootItemType.SALVAGE_ALLOY] = Random.nextInt(1, 3)
-            if (rat.bountyCr >= 25_000L && Random.nextFloat() < 0.45f) loot[LootItemType.OPTICAL_CIRCUIT] = 1
-            if (rat.bountyCr >= 90_000L && Random.nextFloat() < 0.30f) loot[LootItemType.FACTION_DATACORE] = 1
+            if (Random.nextFloat() < 0.78f) loot[LootItemType.SALVAGE_ALLOY] = Random.nextInt(1, 4)
+            if (rat.bountyCr >= 40_000L && Random.nextFloat() < 0.55f) loot[LootItemType.OPTICAL_CIRCUIT] = Random.nextInt(1, 3)
+            if (rat.bountyCr >= 150_000L && Random.nextFloat() < 0.42f) loot[LootItemType.ANCIENT_CORE] = 1
+            if (rat.bountyCr >= 200_000L && Random.nextFloat() < 0.35f) loot[LootItemType.FACTION_DATACORE] = 1
             entities.add(
                 SpaceEntity(
                     id = "wreck_${rat.id}",
@@ -1598,7 +1626,7 @@ class GameEngine(private val saveManager: SaveStorage) {
                     type = EntityType.WRECK,
                     x = rat.x, y = rat.y, z = rat.z, radius = 0.8f,
                     lootItems = loot,
-                    lootCredits = (rat.bountyCr * 0.25).toLong().coerceAtLeast(150L)
+                    lootCredits = (rat.bountyCr * 0.35).toLong().coerceAtLeast(250L)
                 )
             )
             return rat
@@ -2807,7 +2835,11 @@ class GameEngine(private val saveManager: SaveStorage) {
         }
         val anomTiers = when (sys.securityBand) {
             SecurityBand.HIGH_SEC -> listOf("Pirate Hideout [Small]" to 1, "Pirate Refuge [Medium]" to 2)
-            SecurityBand.LOW_SEC -> listOf("Cartel Rally Point [Medium]" to 3, "Syndicate Den [Large]" to 4)
+            SecurityBand.LOW_SEC -> listOf(
+                "Cartel Rally Point [Medium]" to 3,
+                "Syndicate Den [Large]" to 4,
+                "Pirate Commander Stronghold [Elite]" to 4
+            )
             SecurityBand.NULL_SEC -> listOf("Null Raider Haven [Large]" to 5, "Dreadnought Sanctum [Elite]" to 6)
         }
         anomTiers.forEachIndexed { idx, (label, tier) ->
@@ -2859,14 +2891,23 @@ class GameEngine(private val saveManager: SaveStorage) {
             )
         )
         if (sys.isConquerable) {
+            val isLowSec = sys.security > 0.0
             list.add(
                 WarpSite(
                     id = "sov_${sys.id}",
                     name = if (sov != null) "Sovereignty Beacon [OWNED]" else "Sovereignty Conquest Beacon",
                     type = WarpSiteType.SOV_CONQUEST,
-                    subtitle = if (sov != null) "Your Null-Sec Territory" else "Clear defenders & capture system",
+                    subtitle = if (sov != null) {
+                        if (isLowSec) "Your Low-Sec Territory" else "Your Null-Sec Territory"
+                    } else {
+                        if (isLowSec) "Low-Sec Warfare • Clear & capture" else "Null-Sec Sov • Clear & capture"
+                    },
                     distanceAu = 9.2f,
-                    difficultyTier = if (sys.security <= -0.6) 6 else 5
+                    difficultyTier = when {
+                        sys.security <= -0.6 -> 6
+                        sys.security <= 0.0 -> 5
+                        else -> 4
+                    }
                 )
             )
         }
@@ -3016,10 +3057,15 @@ class GameEngine(private val saveManager: SaveStorage) {
                     )
                 )
                 if (!alreadyOwned) {
-                    val defenders = if (sys.security <= -0.6) 5 else 4
+                    val defenders = when {
+                        sys.security <= -0.6 -> 5
+                        sys.security <= 0.0 -> 4
+                        else -> 3
+                    }
                     for (i in 0 until defenders) {
                         val angle = (i.toFloat() / defenders) * (PI * 2f).toFloat()
-                        list.add(createPirateRat("sov_def_${sys.id}_$i", site.difficultyTier, cos(angle) * 11f, sin(angle) * 11f - 9f, rng))
+                        val defTier = if (sys.security > 0.0 && i > 0) (site.difficultyTier - 1).coerceAtLeast(3) else site.difficultyTier
+                        list.add(createPirateRat("sov_def_${sys.id}_$i", defTier, cos(angle) * 11f, sin(angle) * 11f - 9f, rng))
                     }
                 }
             }
@@ -3040,8 +3086,9 @@ class GameEngine(private val saveManager: SaveStorage) {
                         list.add(SpaceEntity("concord_r_${site.id}", "Concord Gate Sentry II", EntityType.SENTRY_TURRET, 7.2f, -0.5f, -10f, 0.8f))
                     }
                     sys.security >= 0.1 -> {
-                        // Low-Sec: ~50% chance of Pirate Gatecamp with Warp Scrambler Tackler
-                        if (rng.nextFloat() < 0.52f) {
+                        // Low-Sec: ~52% chance of Pirate Gatecamp with Warp Scrambler Tackler (reducible if you conquer & build Defense Grid)
+                        val defReduction = (sov?.defenseLevel ?: 0) * 0.16f
+                        if (rng.nextFloat() < (0.52f - defReduction)) {
                             list.add(createPirateRat("gate_tackler_${site.id}", 2, -4.5f, -6.5f, rng, isTackler = true, scram = 2))
                             list.add(createPirateRat("gate_rat1_${site.id}", 3, 5.5f, -8.5f, rng))
                             if (rng.nextFloat() < 0.5f) {
@@ -3095,37 +3142,37 @@ class GameEngine(private val saveManager: SaveStorage) {
             1 -> SpaceEntity(
                 id, "Corsair Scout$labelSuffix", EntityType.PIRATE_RAT, x, (rng.nextFloat() - 0.5f) * 2f, z, 0.7f,
                 shield = 110f, maxShield = 110f, armor = 80f, maxArmor = 80f, hull = 70f, maxHull = 70f,
-                dps = 8f, attackRangeKm = 14f, bountyCr = 1_350L + rng.nextLong(400L), speedMs = if (isTackler) 340f else 240f,
+                dps = 8f, attackRangeKm = 14f, bountyCr = 2_500L + rng.nextLong(700L), speedMs = if (isTackler) 340f else 240f,
                 shipShapeId = 3, scramStrength = scram
             )
             2 -> SpaceEntity(
                 id, "Raider Frigate$labelSuffix", EntityType.PIRATE_RAT, x, (rng.nextFloat() - 0.5f) * 2f, z, 0.85f,
                 shield = 280f, maxShield = 280f, armor = 220f, maxArmor = 220f, hull = 180f, maxHull = 180f,
-                dps = 18f, attackRangeKm = 18f, bountyCr = 4_800L + rng.nextLong(1_200L), speedMs = if (isTackler) 350f else 230f,
+                dps = 18f, attackRangeKm = 18f, bountyCr = 18_000L + rng.nextLong(6_000L), speedMs = if (isTackler) 350f else 230f,
                 shipShapeId = 3, scramStrength = scram
             )
             3 -> SpaceEntity(
                 id, "Syndicate Destroyer$labelSuffix", EntityType.PIRATE_RAT, x, (rng.nextFloat() - 0.5f) * 2f, z, 1.05f,
                 shield = 720f, maxShield = 720f, armor = 580f, maxArmor = 580f, hull = 460f, maxHull = 460f,
-                dps = 42f, attackRangeKm = 22f, bountyCr = 16_500L + rng.nextLong(4_500L), speedMs = if (isTackler) 290f else 195f,
+                dps = 42f, attackRangeKm = 22f, bountyCr = 68_000L + rng.nextLong(20_000L), speedMs = if (isTackler) 290f else 195f,
                 shipShapeId = 3, scramStrength = scram
             )
             4 -> SpaceEntity(
                 id, "Cartel Cruiser$labelSuffix", EntityType.PIRATE_RAT, x, (rng.nextFloat() - 0.5f) * 2f, z, 1.3f,
                 shield = 1_950f, maxShield = 1_950f, armor = 1_550f, maxArmor = 1_550f, hull = 1_200f, maxHull = 1_200f,
-                dps = 95f, attackRangeKm = 28f, bountyCr = 54_000L + rng.nextLong(14_000L), speedMs = if (isTackler) 240f else 165f,
+                dps = 95f, attackRangeKm = 28f, bountyCr = 210_000L + rng.nextLong(60_000L), speedMs = if (isTackler) 240f else 165f,
                 shipShapeId = 4, scramStrength = scram
             )
             5 -> SpaceEntity(
                 id, "Null Warlord Battlecruiser$labelSuffix", EntityType.PIRATE_RAT, x, (rng.nextFloat() - 0.5f) * 2f, z, 1.65f,
                 shield = 4_800f, maxShield = 4_800f, armor = 3_900f, maxArmor = 3_900f, hull = 3_100f, maxHull = 3_100f,
-                dps = 195f, attackRangeKm = 34f, bountyCr = 165_000L + rng.nextLong(35_000L), speedMs = 140f,
+                dps = 195f, attackRangeKm = 34f, bountyCr = 520_000L + rng.nextLong(130_000L), speedMs = 140f,
                 shipShapeId = 4, scramStrength = scram
             )
             else -> SpaceEntity(
                 id, "Abyssal Dreadnought$labelSuffix", EntityType.PIRATE_RAT, x, (rng.nextFloat() - 0.5f) * 2f, z, 2.2f,
                 shield = 12_500f, maxShield = 12_500f, armor = 10_200f, maxArmor = 10_200f, hull = 8_400f, maxHull = 8_400f,
-                dps = 380f, attackRangeKm = 42f, bountyCr = 480_000L + rng.nextLong(95_000L), speedMs = 105f,
+                dps = 380f, attackRangeKm = 42f, bountyCr = 1_450_000L + rng.nextLong(350_000L), speedMs = 105f,
                 shipShapeId = 5, scramStrength = scram
             )
         }

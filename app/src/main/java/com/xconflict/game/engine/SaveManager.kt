@@ -49,6 +49,16 @@ class SaveManager(private val context: Context) : SaveStorage {
                 put("credits", state.credits)
                 put("currentSystemId", state.currentSystemId)
                 put("homeCitadelSystemId", state.homeCitadelSystemId)
+                put("currentSiteId", state.currentSiteId)
+                put("currentSiteName", state.currentSiteName)
+                put("flightMode", state.flightMode.name)
+                put("shipX", state.shipX.toDouble())
+                put("shipY", state.shipY.toDouble())
+                put("shipZ", state.shipZ.toDouble())
+                put("shipYaw", state.shipYaw.toDouble())
+                put("dronesDeployed", state.dronesDeployed)
+                put("afkMiningActive", state.afkMiningActive)
+                put("lastActiveAtMs", if (state.lastActiveAtMs > 0L) state.lastActiveAtMs else System.currentTimeMillis())
                 put("activeShipId", state.activeShipId)
                 put("ownedShipIds", JSONArray(state.ownedShipIds.toList()))
                 put("ownedModuleIds", JSONArray(state.ownedModuleIds))
@@ -70,13 +80,35 @@ class SaveManager(private val context: Context) : SaveStorage {
                 put("hangarLoot", mapToJson(state.hangarLoot.mapKeys { it.key.name }))
 
                 put("skillLevels", mapToJson(state.skillLevels.mapKeys { it.key.name }))
-                state.activeTraining?.let { tr ->
+                put("activeTrainings", JSONArray().apply {
+                    state.activeTrainings.forEach { tr ->
+                        put(JSONObject().apply {
+                            put("skill", tr.skill.name)
+                            put("targetLevel", tr.targetLevel)
+                            put("endsAtMs", tr.endsAtMs)
+                        })
+                    }
+                })
+                state.activeTrainings.firstOrNull()?.let { tr ->
                     put("activeTraining", JSONObject().apply {
                         put("skill", tr.skill.name)
                         put("targetLevel", tr.targetLevel)
                         put("endsAtMs", tr.endsAtMs)
                     })
                 }
+
+                put("manufacturingJobs", JSONArray().apply {
+                    state.manufacturingJobs.forEach { job ->
+                        put(JSONObject().apply {
+                            put("id", job.id)
+                            put("recipeId", job.recipeId)
+                            put("quantity", job.quantity)
+                            put("startedAtMs", job.startedAtMs)
+                            put("endsAtMs", job.endsAtMs)
+                            put("completed", job.completed)
+                        })
+                    }
+                })
 
                 put("scannedMoonIds", JSONArray(state.scannedMoonIds.toList()))
                 put("moonExtractors", JSONArray().apply {
@@ -114,6 +146,7 @@ class SaveManager(private val context: Context) : SaveStorage {
                     put("lifetimeMoonCr", state.wealth.lifetimeMoonCr)
                     put("lifetimeStashCr", state.wealth.lifetimeStashCr)
                     put("lifetimeConquestCr", state.wealth.lifetimeConquestCr)
+                    put("lifetimeIndustryCr", state.wealth.lifetimeIndustryCr)
                     put("totalOreMinedM3", state.wealth.totalOreMinedM3)
                     put("totalRatsDestroyed", state.wealth.totalRatsDestroyed)
                     put("totalStashesCracked", state.wealth.totalStashesCracked)
@@ -168,14 +201,48 @@ class SaveManager(private val context: Context) : SaveStorage {
                     }
                 }
 
-                val training = root.optJSONObject("activeTraining")?.let { obj ->
-                    runCatching {
-                        SkillTrainingState(
-                            skill = SkillType.valueOf(obj.getString("skill")),
-                            targetLevel = obj.getInt("targetLevel"),
-                            endsAtMs = obj.getLong("endsAtMs")
+                val trainings = mutableListOf<SkillTrainingState>()
+                val trainingsArr = root.optJSONArray("activeTrainings")
+                if (trainingsArr != null) {
+                    for (i in 0 until trainingsArr.length()) {
+                        val obj = trainingsArr.optJSONObject(i) ?: continue
+                        runCatching {
+                            SkillTrainingState(
+                                skill = SkillType.valueOf(obj.getString("skill")),
+                                targetLevel = obj.getInt("targetLevel"),
+                                endsAtMs = obj.getLong("endsAtMs")
+                            )
+                        }.getOrNull()?.let { trainings.add(it) }
+                    }
+                } else {
+                    root.optJSONObject("activeTraining")?.let { obj ->
+                        runCatching {
+                            SkillTrainingState(
+                                skill = SkillType.valueOf(obj.getString("skill")),
+                                targetLevel = obj.getInt("targetLevel"),
+                                endsAtMs = obj.getLong("endsAtMs")
+                            )
+                        }.getOrNull()?.let { trainings.add(it) }
+                    }
+                }
+
+                val mfgJobs = mutableListOf<ManufacturingJob>()
+                root.optJSONArray("manufacturingJobs")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val recipeId = o.optString("recipeId", "")
+                        if (!ManufacturingCatalog.recipeById.containsKey(recipeId)) continue
+                        mfgJobs.add(
+                            ManufacturingJob(
+                                id = o.optString("id", "job_$i"),
+                                recipeId = recipeId,
+                                quantity = o.optInt("quantity", 1).coerceAtLeast(1),
+                                startedAtMs = o.optLong("startedAtMs", System.currentTimeMillis()),
+                                endsAtMs = o.optLong("endsAtMs", System.currentTimeMillis()),
+                                completed = o.optBoolean("completed", false)
+                            )
                         )
-                    }.getOrNull()
+                    }
                 }
 
                 val scannedMoons = mutableSetOf<String>()
@@ -227,6 +294,7 @@ class SaveManager(private val context: Context) : SaveStorage {
                         lifetimeMoonCr = wObj.optLong("lifetimeMoonCr", 0L),
                         lifetimeStashCr = wObj.optLong("lifetimeStashCr", 0L),
                         lifetimeConquestCr = wObj.optLong("lifetimeConquestCr", 0L),
+                        lifetimeIndustryCr = wObj.optLong("lifetimeIndustryCr", 0L),
                         sessionEarnedCr = 0L,
                         sessionStartMs = System.currentTimeMillis(),
                         totalOreMinedM3 = wObj.optDouble("totalOreMinedM3", 0.0),
@@ -258,10 +326,26 @@ class SaveManager(private val context: Context) : SaveStorage {
                 val homeId = root.optString("homeCitadelSystemId", "helios_prime")
                     .takeIf { GalaxyMap.systemById.containsKey(it) } ?: "helios_prime"
 
+                val savedSiteId = root.optString("currentSiteId", "")
+                val savedSiteName = root.optString("currentSiteName", "")
+                val savedFlightMode = runCatching {
+                    FlightMode.valueOf(root.optString("flightMode", FlightMode.IDLE.name))
+                }.getOrDefault(FlightMode.IDLE)
+
                 GameState(
                     credits = root.optLong("credits", 5_000L),
                     currentSystemId = sysId,
                     homeCitadelSystemId = homeId,
+                    currentSiteId = savedSiteId.ifBlank { "station_$sysId" },
+                    currentSiteName = savedSiteName,
+                    flightMode = savedFlightMode,
+                    shipX = root.optDouble("shipX", 0.0).toFloat(),
+                    shipY = root.optDouble("shipY", 0.0).toFloat(),
+                    shipZ = root.optDouble("shipZ", 4.5).toFloat(),
+                    shipYaw = root.optDouble("shipYaw", 0.0).toFloat(),
+                    dronesDeployed = root.optBoolean("dronesDeployed", true),
+                    afkMiningActive = root.optBoolean("afkMiningActive", false),
+                    lastActiveAtMs = root.optLong("lastActiveAtMs", root.optLong("saveUpdatedAtMs", 0L)),
                     activeShipId = activeShipId,
                     ownedShipIds = ownedShips,
                     ownedModuleIds = ownedMods,
@@ -274,7 +358,8 @@ class SaveManager(private val context: Context) : SaveStorage {
                     hangarMoonOres = jsonToEnumMap(root.optJSONObject("hangarMoonOres")) { MoonOreType.valueOf(it) },
                     hangarLoot = jsonToEnumMap(root.optJSONObject("hangarLoot")) { LootItemType.valueOf(it) },
                     skillLevels = skills,
-                    activeTraining = training,
+                    activeTrainings = trainings,
+                    manufacturingJobs = mfgJobs,
                     scannedMoonIds = scannedMoons,
                     moonExtractors = extractors,
                     conqueredSystems = conquered,
@@ -297,7 +382,9 @@ class SaveManager(private val context: Context) : SaveStorage {
                 state.wealth.lifetimeRattingCr +
                 state.wealth.lifetimeMoonCr +
                 state.wealth.lifetimeStashCr +
-                state.wealth.lifetimeConquestCr
+                state.wealth.lifetimeConquestCr +
+                state.wealth.lifetimeIndustryCr
+            val mfgBonus = state.manufacturingJobs.size * 20_000L
             val cargoCount = state.oreHold.values.sum() +
                 state.moonHold.values.sum() +
                 state.lootHold.values.sum() +
@@ -305,7 +392,7 @@ class SaveManager(private val context: Context) : SaveStorage {
                 state.hangarMinerals.values.sum() +
                 state.hangarMoonOres.values.sum() +
                 state.hangarLoot.values.sum()
-            return (state.credits + shipBonus + skillBonus + extBonus + sovBonus + lifetime + cargoCount * 10L)
+            return (state.credits + shipBonus + skillBonus + extBonus + sovBonus + mfgBonus + lifetime + cargoCount * 10L)
                 .coerceAtLeast(0L)
         }
 
@@ -314,11 +401,13 @@ class SaveManager(private val context: Context) : SaveStorage {
                 state.wealth.lifetimeRattingCr +
                 state.wealth.lifetimeMoonCr +
                 state.wealth.lifetimeStashCr +
-                state.wealth.lifetimeConquestCr
+                state.wealth.lifetimeConquestCr +
+                state.wealth.lifetimeIndustryCr
             return computeProgressScore(state) > 5_000L ||
                 state.ownedShipIds.size > 1 ||
                 lifetime > 0L ||
-                state.activeTraining != null ||
+                state.activeTrainings.isNotEmpty() ||
+                state.manufacturingJobs.isNotEmpty() ||
                 state.moonExtractors.isNotEmpty() ||
                 state.conqueredSystems.isNotEmpty() ||
                 state.oreHold.isNotEmpty() ||

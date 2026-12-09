@@ -79,28 +79,28 @@ data class ShipDef(
 
 object GameCatalog {
     val modules: List<ModuleDef> = listOf(
-        // Mining High Slots
+        // Mining High Slots (deliberate, tactile cycles for relaxed belt & AFK barge mining)
         ModuleDef(
             "miner_mk1", "Miner I", "MIN1", ModuleSlotType.HIGH, ModuleCategory.MINING_LASER,
-            price = 8_500L, cycleSeconds = 8f, capCost = 14f, rangeKm = 12f, powerValue = 18f,
-            description = "Basic civilian mining laser. Extracts 18 m³ per cycle."
+            price = 8_500L, cycleSeconds = 14f, capCost = 14f, rangeKm = 12f, powerValue = 16f,
+            description = "Basic civilian mining laser. Extracts 16 m³ per 14s cycle."
         ),
         ModuleDef(
             "miner_mk2", "Deep Core Miner II", "MIN2", ModuleSlotType.HIGH, ModuleCategory.MINING_LASER,
-            price = 185_000L, cycleSeconds = 7.5f, capCost = 22f, rangeKm = 16f, powerValue = 42f,
-            description = "High-efficiency mining laser. Extracts 42 m³ per cycle."
+            price = 185_000L, cycleSeconds = 14f, capCost = 22f, rangeKm = 16f, powerValue = 36f,
+            description = "High-efficiency mining laser. Extracts 36 m³ per 14s cycle."
         ),
         ModuleDef(
             "strip_mk1", "Strip Miner I", "STR1", ModuleSlotType.HIGH, ModuleCategory.STRIP_MINER,
-            price = 1_450_000L, cycleSeconds = 11f, capCost = 48f, rangeKm = 20f, powerValue = 165f,
+            price = 1_450_000L, cycleSeconds = 22f, capCost = 48f, rangeKm = 20f, powerValue = 145f,
             requiresBarge = true,
-            description = "Industrial strip miner for Barges & Exhumers. 165 m³ per cycle."
+            description = "Industrial strip miner for Barges & Exhumers. 145 m³ per 22s cycle."
         ),
         ModuleDef(
             "strip_mk2", "Sovereign Strip Miner II", "STR2", ModuleSlotType.HIGH, ModuleCategory.STRIP_MINER,
-            price = 14_500_000L, cycleSeconds = 10f, capCost = 62f, rangeKm = 26f, powerValue = 360f,
+            price = 14_500_000L, cycleSeconds = 20f, capCost = 62f, rangeKm = 26f, powerValue = 310f,
             requiresBarge = true,
-            description = "Top-tier crystal-modulated strip miner. 360 m³ per cycle."
+            description = "Top-tier crystal-modulated strip miner. 310 m³ per 20s cycle."
         ),
 
         // Combat High Slots
@@ -276,13 +276,13 @@ object GameCatalog {
         ),
         ShipDef(
             id = "barge_excavator", name = "Excavator", shipClass = ShipClass.MINING_BARGE,
-            price = 18_500_000L, maxShield = 3_200f, maxArmor = 2_600f, maxHull = 2_400f,
-            maxCap = 820f, capRechargeSec = 34f, maxSpeedMs = 175f, warpSpeedAu = 3.2f,
-            oreHoldM3 = 16_000.0, maxTargets = 4, highSlots = 2, midSlots = 2, lowSlots = 3,
-            droneBandwidth = 3, miningBonusPct = 80f, hullShapeId = 2,
+            price = 18_500_000L, maxShield = 4_200f, maxArmor = 3_200f, maxHull = 2_800f,
+            maxCap = 900f, capRechargeSec = 32f, maxSpeedMs = 175f, warpSpeedAu = 3.2f,
+            oreHoldM3 = 24_000.0, maxTargets = 4, highSlots = 2, midSlots = 2, lowSlots = 3,
+            droneBandwidth = 4, miningBonusPct = 85f, hullShapeId = 2,
             defaultModules = listOf("strip_mk1", "strip_mk1", "shield_mk2", "cap_mk1", "mlu_mk1", "mlu_mk1"),
             mineralBuildCost = mapOf(MineralType.TRITANIUM to 650_000, MineralType.PYERITE to 160_000, MineralType.MEXALLON to 48_000, MineralType.ISOGEN to 16_000, MineralType.NOCXIUM to 4_200),
-            description = "True industrial Mining Barge supporting dual Strip Miners and defense drones.",
+            description = "Armored Mining Barge with dual Strip Miners, 4 defense drones for Low-Sec AFK mining, and a 24,000 m³ hold.",
             alignTimeSec = 4.0f
         ),
         ShipDef(
@@ -298,13 +298,13 @@ object GameCatalog {
         ),
         ShipDef(
             id = "barge_retriever", name = "Covetor-X", shipClass = ShipClass.MINING_BARGE,
-            price = 68_000_000L, maxShield = 6_400f, maxArmor = 5_200f, maxHull = 4_800f,
-            maxCap = 1_450f, capRechargeSec = 32f, maxSpeedMs = 160f, warpSpeedAu = 3.0f,
-            oreHoldM3 = 32_000.0, maxTargets = 5, highSlots = 3, midSlots = 3, lowSlots = 3,
-            droneBandwidth = 4, miningBonusPct = 125f, hullShapeId = 2,
+            price = 68_000_000L, maxShield = 8_500f, maxArmor = 6_800f, maxHull = 5_800f,
+            maxCap = 1_650f, capRechargeSec = 30f, maxSpeedMs = 160f, warpSpeedAu = 3.0f,
+            oreHoldM3 = 52_000.0, maxTargets = 5, highSlots = 3, midSlots = 3, lowSlots = 3,
+            droneBandwidth = 5, miningBonusPct = 135f, hullShapeId = 2,
             defaultModules = listOf("strip_mk1", "strip_mk1", "strip_mk1", "shield_mk2", "cap_mk1", "ab_mk1", "mlu_mk2", "mlu_mk2"),
             mineralBuildCost = mapOf(MineralType.TRITANIUM to 1_800_000, MineralType.PYERITE to 480_000, MineralType.MEXALLON to 140_000, MineralType.ISOGEN to 52_000, MineralType.NOCXIUM to 16_000, MineralType.ZYDRINE to 3_800),
-            description = "Heavy Null-Sec mining barge with triple Strip Miners and a 32,000 m³ hold.",
+            description = "Heavy Low/Null-Sec mining barge with triple Strip Miners, 5 combat drones, and a 52,000 m³ hold.",
             alignTimeSec = 4.2f
         ),
         ShipDef(
@@ -320,25 +320,25 @@ object GameCatalog {
         ),
         ShipDef(
             id = "exhumer_sovereign", name = "Sovereign Exhumer", shipClass = ShipClass.EXHUMER,
-            price = 380_000_000L, maxShield = 18_500f, maxArmor = 14_000f, maxHull = 12_500f,
-            maxCap = 3_400f, capRechargeSec = 30f, maxSpeedMs = 150f, warpSpeedAu = 2.8f,
-            oreHoldM3 = 95_000.0, maxTargets = 6, highSlots = 4, midSlots = 3, lowSlots = 4,
-            droneBandwidth = 5, miningBonusPct = 220f, hullShapeId = 2,
+            price = 380_000_000L, maxShield = 24_000f, maxArmor = 18_500f, maxHull = 15_000f,
+            maxCap = 4_000f, capRechargeSec = 28f, maxSpeedMs = 150f, warpSpeedAu = 2.8f,
+            oreHoldM3 = 160_000.0, maxTargets = 6, highSlots = 4, midSlots = 3, lowSlots = 4,
+            droneBandwidth = 6, miningBonusPct = 240f, hullShapeId = 2,
             defaultModules = listOf("strip_mk2", "strip_mk2", "strip_mk2", "strip_mk2", "shield_mk2", "cap_mk1", "ab_mk1", "mlu_mk2", "mlu_mk2", "mlu_mk2"),
             mineralBuildCost = mapOf(MineralType.TRITANIUM to 8_500_000, MineralType.PYERITE to 2_400_000, MineralType.MEXALLON to 720_000, MineralType.ISOGEN to 260_000, MineralType.NOCXIUM to 85_000, MineralType.ZYDRINE to 24_000, MineralType.MEGACYTE to 8_500, MineralType.MORPHITE to 1_200),
-            description = "Pinnacle industrial mining vessel. Quad Strip Miners and 95,000 m³ ore bay.",
-            alignTimeSec = 5.4f
+            description = "Pinnacle Deep-Null mining fortress: Quad Strip Miners, 6 heavy defense drones, and a massive 160,000 m³ ore bay.",
+            alignTimeSec = 5.4f, baseWarpStability = 1
         ),
         ShipDef(
             id = "combat_leviathan", name = "Leviathan", shipClass = ShipClass.BATTLESHIP,
-            price = 420_000_000L, maxShield = 28_000f, maxArmor = 24_000f, maxHull = 20_000f,
-            maxCap = 4_800f, capRechargeSec = 34f, maxSpeedMs = 165f, warpSpeedAu = 2.6f,
-            oreHoldM3 = 1_200.0, maxTargets = 6, highSlots = 6, midSlots = 4, lowSlots = 5,
-            droneBandwidth = 5, combatBonusPct = 145f, hullShapeId = 5,
+            price = 420_000_000L, maxShield = 34_000f, maxArmor = 28_000f, maxHull = 24_000f,
+            maxCap = 5_400f, capRechargeSec = 32f, maxSpeedMs = 165f, warpSpeedAu = 2.6f,
+            oreHoldM3 = 1_500.0, maxTargets = 6, highSlots = 6, midSlots = 4, lowSlots = 5,
+            droneBandwidth = 6, combatBonusPct = 165f, hullShapeId = 5,
             defaultModules = listOf("tachyon_mk3", "tachyon_mk3", "tachyon_mk3", "missile_mk2", "missile_mk2", "missile_mk2", "shield_mk2", "shield_mk2", "cap_mk1", "entosis_mk1", "dmg_mk1", "dmg_mk1", "dmg_mk1"),
             mineralBuildCost = mapOf(MineralType.TRITANIUM to 10_000_000, MineralType.PYERITE to 2_900_000, MineralType.MEXALLON to 850_000, MineralType.ISOGEN to 310_000, MineralType.NOCXIUM to 98_000, MineralType.ZYDRINE to 28_000, MineralType.MEGACYTE to 11_000, MineralType.MORPHITE to 1_500),
-            description = "Sovereign-class battleship built to crush Deep Null dreadnoughts and conquer sectors.",
-            alignTimeSec = 5.8f
+            description = "Sovereign-class flagship battleship built to crush Deep Null dreadnoughts, break gatecamps, and conquer sectors.",
+            alignTimeSec = 5.8f, baseWarpStability = 1
         )
     )
 

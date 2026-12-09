@@ -12,7 +12,8 @@ import kotlin.random.Random
  */
 data class MeshData(
     val buffer: FloatBuffer,
-    val vertexCount: Int
+    val vertexCount: Int,
+    var vboId: Int = 0
 )
 
 private data class AeroStation(
@@ -695,56 +696,87 @@ object MeshFactory {
     /** Player ship meshes by hullShapeId (0..7) pointing along +Z with smooth curved aero hulls & airfoils. */
     fun createShipMesh(hullShapeId: Int): MeshData {
         val mb = MeshBuilder()
-        val hullDark = Triple(0.18f, 0.22f, 0.28f)
-        val hullMid = Triple(0.36f, 0.42f, 0.50f)
-        val hullLight = Triple(0.64f, 0.70f, 0.78f)
-        val indOrange = Triple(0.86f, 0.48f, 0.14f)
-        val indGold = Triple(0.95f, 0.68f, 0.24f)
+        // Realistic weathered aerospace gunmetal / tungsten / anodized industrial palette (zero plastic/Lego primaries)
+        val hullDark = Triple(0.11f, 0.13f, 0.17f)
+        val hullMid = Triple(0.24f, 0.28f, 0.34f)
+        val hullLight = Triple(0.45f, 0.50f, 0.57f)
+        val indOrange = Triple(0.56f, 0.30f, 0.10f)
+        val indGold = Triple(0.70f, 0.45f, 0.14f)
         val cyan = Triple(0.24f, 0.90f, 1.00f)
-        val amber = Triple(1.00f, 0.62f, 0.18f)
+        val amber = Triple(1.00f, 0.58f, 0.16f)
         val portRed = Triple(1.00f, 0.22f, 0.22f)
         val stbdGreen = Triple(0.20f, 0.95f, 0.48f)
 
         when (hullShapeId) {
             1 -> {
-                // Mining Frigate (Prospector / Harvester) - streamlined twin-boom industrial hull
+                // Mining Frigate (Prospector / Harvester) - twin-boom industrial hull with armored spine & radiator slits
                 mb.addSmoothAeroHull(
                     listOf(
-                        AeroStation(-0.96f, 0.32f, 0.19f, 0.16f),
-                        AeroStation(-0.40f, 0.43f, 0.25f, 0.21f),
-                        AeroStation(0.20f, 0.34f, 0.20f, 0.17f),
-                        AeroStation(0.62f, 0.16f, 0.10f, 0.09f)
+                        AeroStation(-0.98f, 0.30f, 0.18f, 0.15f),
+                        AeroStation(-0.40f, 0.41f, 0.24f, 0.20f),
+                        AeroStation(0.22f, 0.32f, 0.19f, 0.16f),
+                        AeroStation(0.68f, 0.14f, 0.09f, 0.08f)
                     ),
-                    indOrange.first, indOrange.second, indOrange.third, sharpness = 0.78f
+                    hullMid.first, hullMid.second, hullMid.third,
+                    bellyR = hullDark.first, bellyG = hullDark.second, bellyB = hullDark.third,
+                    sharpness = 0.76f
+                )
+                // Industrial ochre armor collar & dorsal ore canister
+                mb.addSmoothAeroHull(
+                    listOf(
+                        AeroStation(-0.52f, 0.44f, 0.15f, 0.12f, 0.02f),
+                        AeroStation(0.06f, 0.38f, 0.13f, 0.10f, 0.02f)
+                    ),
+                    indOrange.first, indOrange.second, indOrange.third, segs = 16, sharpness = 0.72f
                 )
                 for (side in listOf(-1f, 1f)) {
-                    mb.addCylinderZ(side * 0.45f, -0.02f, -0.05f, 1.24f, 0.11f, 0.08f, 14, indGold.first, indGold.second, indGold.third)
-                    mb.addSmoothCanopy(side * 0.45f, -0.02f, 1.26f, 0.075f, 0.075f, 0.05f, cyan.first, cyan.second, cyan.third, 1.6f)
+                    mb.addCylinderZ(side * 0.46f, -0.02f, -0.14f, 1.28f, 0.10f, 0.065f, 14, hullDark.first, hullDark.second, hullDark.third)
+                    mb.addCylinderZ(side * 0.46f, -0.02f, 0.18f, 0.92f, 0.112f, 0.095f, 12, indGold.first, indGold.second, indGold.third)
+                    mb.addSmoothCanopy(side * 0.46f, -0.02f, 1.30f, 0.065f, 0.065f, 0.05f, cyan.first, cyan.second, cyan.third, 1.65f)
+                    mb.addAirfoilWing(side, 0.30f, -0.22f, -0.84f, -0.02f, 0.03f, 0.66f, -0.52f, -0.92f, -0.05f, 0.012f, hullDark.first, hullDark.second, hullDark.third)
                 }
-                mb.addCylinderZ(0f, 0.27f, -0.74f, 0.05f, 0.17f, 0.17f, 16, hullDark.first, hullDark.second, hullDark.third)
-                mb.addSmoothCanopy(0f, 0.22f, 0.22f, 0.16f, 0.08f, 0.18f, cyan.first, cyan.second, cyan.third, 1.55f)
-                mb.addEngineNacelle(-0.24f, 0f, -1.08f, -0.78f, 0.14f, hullDark, amber, 1.7f)
-                mb.addEngineNacelle(0.24f, 0f, -1.08f, -0.78f, 0.14f, hullDark, amber, 1.7f)
+                mb.addCylinderZ(0f, 0.25f, -0.76f, 0.06f, 0.15f, 0.14f, 16, hullDark.first, hullDark.second, hullDark.third)
+                mb.addSmoothCanopy(0f, 0.21f, 0.24f, 0.15f, 0.07f, 0.18f, cyan.first, cyan.second, cyan.third, 1.55f)
+                mb.addEngineNacelle(-0.24f, 0f, -1.10f, -0.78f, 0.135f, hullDark, amber, 1.75f)
+                mb.addEngineNacelle(0.24f, 0f, -1.10f, -0.78f, 0.135f, hullDark, amber, 1.75f)
             }
             2 -> {
-                // Mining Barge / Exhumer - sculpted heavy industrial strip-miner platform
+                // Mining Barge / Exhumer - heavy industrial strip-miner fortress with ore silos, armored ribs & sensor array
                 mb.addSmoothAeroHull(
                     listOf(
-                        AeroStation(-1.06f, 0.46f, 0.28f, 0.22f),
-                        AeroStation(-0.30f, 0.58f, 0.32f, 0.25f),
-                        AeroStation(0.45f, 0.46f, 0.25f, 0.20f),
-                        AeroStation(0.86f, 0.24f, 0.13f, 0.11f)
+                        AeroStation(-1.10f, 0.44f, 0.26f, 0.21f),
+                        AeroStation(-0.32f, 0.56f, 0.31f, 0.24f),
+                        AeroStation(0.46f, 0.44f, 0.24f, 0.19f),
+                        AeroStation(0.92f, 0.20f, 0.11f, 0.10f)
                     ),
-                    indOrange.first, indOrange.second, indOrange.third, sharpness = 0.72f
+                    hullMid.first, hullMid.second, hullMid.third,
+                    bellyR = hullDark.first, bellyG = hullDark.second, bellyB = hullDark.third,
+                    sharpness = 0.72f
+                )
+                // Weathered ochre industrial armor belt + ribbed ore storage bays
+                mb.addSmoothAeroHull(
+                    listOf(
+                        AeroStation(-0.76f, 0.59f, 0.20f, 0.15f, 0.01f),
+                        AeroStation(0.28f, 0.50f, 0.17f, 0.13f, 0.01f)
+                    ),
+                    indOrange.first, indOrange.second, indOrange.third, segs = 18, sharpness = 0.68f
                 )
                 for (side in listOf(-1f, 1f)) {
-                    mb.addCylinderZ(side * 0.64f, -0.02f, -0.10f, 1.44f, 0.14f, 0.10f, 16, hullDark.first, hullDark.second, hullDark.third)
-                    mb.addSmoothCanopy(side * 0.64f, -0.02f, 1.46f, 0.09f, 0.09f, 0.06f, cyan.first, cyan.second, cyan.third, 1.6f)
-                    mb.addCylinderZ(side * 0.25f, 0.32f, -0.82f, 0.18f, 0.16f, 0.16f, 16, indGold.first, indGold.second, indGold.third)
+                    // Heavy forward strip-miner booms with bronze power coils
+                    mb.addCylinderZ(side * 0.66f, -0.02f, -0.18f, 1.50f, 0.13f, 0.085f, 16, hullDark.first, hullDark.second, hullDark.third)
+                    mb.addCylinderZ(side * 0.66f, -0.02f, 0.22f, 1.12f, 0.145f, 0.12f, 14, indGold.first, indGold.second, indGold.third)
+                    mb.addSmoothCanopy(side * 0.66f, -0.02f, 1.52f, 0.085f, 0.085f, 0.06f, cyan.first, cyan.second, cyan.third, 1.7f)
+                    // Twin pressurized dorsal ore silos + stabilizer fins
+                    mb.addCylinderZ(side * 0.24f, 0.31f, -0.84f, 0.20f, 0.145f, 0.145f, 16, hullLight.first, hullLight.second, hullLight.third)
+                    mb.addCylinderZ(side * 0.24f, 0.31f, -0.34f, -0.14f, 0.155f, 0.155f, 14, indOrange.first, indOrange.second, indOrange.third)
+                    mb.addAirfoilWing(side, 0.44f, 0.04f, -0.90f, -0.03f, 0.045f, 0.96f, -0.38f, -1.00f, -0.08f, 0.016f, hullDark.first, hullDark.second, hullDark.third)
+                    // Nav lights
+                    val nl = if (side < 0f) portRed else stbdGreen
+                    mb.addSmoothCanopy(side * 0.95f, -0.07f, -0.68f, 0.024f, 0.022f, 0.035f, nl.first, nl.second, nl.third, 1.75f, stacks = 4, slices = 8)
                 }
-                mb.addSmoothCanopy(0f, 0.34f, -0.34f, 0.21f, 0.10f, 0.24f, cyan.first, cyan.second, cyan.third, 1.55f)
+                mb.addSmoothCanopy(0f, 0.33f, -0.30f, 0.19f, 0.085f, 0.24f, cyan.first, cyan.second, cyan.third, 1.6f)
                 for (tx in listOf(-0.38f, -0.14f, 0.14f, 0.38f)) {
-                    mb.addEngineNacelle(tx, -0.02f, -1.16f, -0.92f, 0.105f, hullDark, amber, 1.7f)
+                    mb.addEngineNacelle(tx, -0.02f, -1.20f, -0.92f, 0.105f, hullDark, amber, 1.75f)
                 }
             }
             3 -> {

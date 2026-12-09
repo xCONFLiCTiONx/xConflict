@@ -285,11 +285,13 @@ private fun OverlayHeader(
 
 @Composable
 private fun StationOverlay(state: GameState, engine: GameEngine) {
-    var tab by remember { mutableIntStateOf(0) } // 0=Hangar/Refine, 1=Shipyard, 2=Fitting, 3=Citadel
+    var tab by remember { mutableIntStateOf(0) } // 0=Hangar/Refine, 1=Manufacturing, 2=Shipyard, 3=Fitting, 4=Citadel
     val sov = state.conqueredSystems[state.currentSystemId]
     val sovMarketBonus = if (sov?.hasOutpost == true) 0.10 else 0.0
     val sovRefineBonus = if (sov?.hasOutpost == true) 8 else 0
     val marketPct = ((state.currentSystem.marketPriceMultiplier + sovMarketBonus) * 100).toInt()
+    val readyJobsCount = state.manufacturingJobs.count { it.completed }
+    val mfgTabTitle = if (readyJobsCount > 0) "MANUFACTURING ($readyJobsCount)" else "MANUFACTURING"
 
     Column(modifier = Modifier.fillMaxSize()) {
         OverlayHeader(
@@ -309,7 +311,7 @@ private fun StationOverlay(state: GameState, engine: GameEngine) {
                 .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
             TacticalSegmentedTabBar(
-                tabs = listOf("HANGAR & REFINE", "SHIPYARD", "FITTING & MODULES", "CITADEL & CLONE"),
+                tabs = listOf("HANGAR & REFINE", mfgTabTitle, "SHIPYARD", "FITTING", "CITADEL"),
                 selectedIndex = tab,
                 onSelect = { tab = it }
             )
@@ -376,6 +378,190 @@ private fun StationOverlay(state: GameState, engine: GameEngine) {
             }
 
             1 -> {
+                val activeLines = state.manufacturingJobs.count { !it.completed }
+                val maxLines = state.maxManufacturingSlots()
+                val mult = state.currentSystem.marketPriceMultiplier + sovMarketBonus
+                val skillValMult = state.manufacturingValueMultiplier()
+                val skillTimeMult = state.manufacturingTimeMultiplier()
+                val readyJobs = state.manufacturingJobs.filter { it.completed }
+                val readyTotalCr = readyJobs.sumOf { job ->
+                    val r = ManufacturingCatalog.recipeById[job.recipeId]
+                    if (r != null) (r.baseSellPrice * job.quantity * mult * skillValMult).toLong() else 0L
+                }
+
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item {
+                        TacticalGlassSurface(cornerRadius = 10.dp, accentColor = XColors.Orange) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "OFFLINE INDUSTRIAL MANUFACTURING  •  LINES: $activeLines / $maxLines",
+                                        color = XColors.OrangeBright,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        style = TnumStyle
+                                    )
+                                    Text(
+                                        "Craft components from refined ore & moon mats for ~2x+ profit. Runs offline! Industrial Production Lv ${state.skillLevels[SkillType.MANUFACTURING] ?: 1}: +${((skillValMult - 1.0) * 100).toInt()}% Value, -${((1.0 - skillTimeMult) * 100).toInt()}% Time.",
+                                        color = XColors.TextMuted,
+                                        fontSize = 9.5.sp
+                                    )
+                                }
+                                if (readyJobs.isNotEmpty()) {
+                                    Button(
+                                        onClick = { engine.collectAllCompletedManufacturingJobs() },
+                                        colors = ButtonDefaults.buttonColors(containerColor = XColors.Green, contentColor = XColors.BgDark),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text("DELIVER ALL (+${formatCr(readyTotalCr)})", fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, style = TnumStyle)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (state.manufacturingJobs.isNotEmpty()) {
+                        item { TacticalSectionHeader("PRODUCTION QUEUE", XColors.Cyan) }
+                        items(state.manufacturingJobs) { job ->
+                            val recipe = ManufacturingCatalog.recipeById[job.recipeId] ?: return@items
+                            val now = System.currentTimeMillis()
+                            val totalMs = (job.endsAtMs - job.startedAtMs).coerceAtLeast(1000L)
+                            val prog = if (job.completed) 1f else ((now - job.startedAtMs).toFloat() / totalMs).coerceIn(0f, 1f)
+                            val remSec = ((job.endsAtMs - now) / 1000L).coerceAtLeast(0L)
+                            val payout = (recipe.baseSellPrice * job.quantity * mult * skillValMult).toLong()
+                            TacticalGlassSurface(
+                                cornerRadius = 10.dp,
+                                accentColor = if (job.completed) XColors.Green else XColors.Cyan.copy(alpha = 0.7f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            "${job.quantity}x ${recipe.name}",
+                                            color = XColors.TextPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            if (job.completed) "READY • Sell Value: ${formatCr(payout)}"
+                                            else "In Progress • ${formatDuration(remSec)} left • Est. ${formatCr(payout)}",
+                                            color = if (job.completed) XColors.Green else XColors.Cyan,
+                                            fontSize = 9.5.sp,
+                                            style = TnumStyle
+                                        )
+                                        TacticalStatBar(
+                                            if (job.completed) "COMPLETE" else "BUILDING",
+                                            prog,
+                                            if (job.completed) XColors.Green else XColors.Cyan,
+                                            Modifier.fillMaxWidth(0.82f)
+                                        )
+                                    }
+                                    if (job.completed) {
+                                        Button(
+                                            onClick = { engine.collectManufacturingJob(job.id) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = XColors.Green, contentColor = XColors.BgDark),
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Text("SELL +${formatCr(payout)}", fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, style = TnumStyle)
+                                        }
+                                    } else {
+                                        MiniInfoChip(formatDuration(remSec), XColors.Cyan)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item { TacticalSectionHeader("INDUSTRIAL BLUEPRINTS (REFINE ORE FIRST)", XColors.OrangeBright) }
+                    items(ManufacturingCatalog.recipes) { recipe ->
+                        val hasSlot = activeLines < maxLines
+                        val can1 = hasSlot &&
+                            recipe.mineralCosts.all { (m, req) -> (state.hangarMinerals[m] ?: 0) >= req } &&
+                            recipe.moonOreCosts.all { (m, req) -> (state.hangarMoonOres[m] ?: 0) >= req }
+                        val can5 = hasSlot &&
+                            recipe.mineralCosts.all { (m, req) -> (state.hangarMinerals[m] ?: 0) >= req * 5 } &&
+                            recipe.moonOreCosts.all { (m, req) -> (state.hangarMoonOres[m] ?: 0) >= req * 5 }
+                        val rawVal = (recipe.rawMaterialValue() * mult).toLong().coerceAtLeast(1L)
+                        val craftVal = (recipe.baseSellPrice * mult * skillValMult).toLong()
+                        val profitMult = craftVal.toDouble() / rawVal.toDouble()
+                        val dur1 = (recipe.baseDurationSeconds * skillTimeMult).toLong().coerceAtLeast(15L)
+
+                        val matList = buildString {
+                            recipe.mineralCosts.forEach { (m, req) ->
+                                val have = state.hangarMinerals[m] ?: 0
+                                append("${m.displayName} $have/$req  ")
+                            }
+                            recipe.moonOreCosts.forEach { (m, req) ->
+                                val have = state.hangarMoonOres[m] ?: 0
+                                append("${m.displayName} $have/$req  ")
+                            }
+                        }.trim()
+
+                        TacticalGlassSurface(
+                            cornerRadius = 10.dp,
+                            accentColor = if (can1) Color(recipe.accentHex).copy(alpha = 0.65f) else null
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(recipe.name, color = XColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                        MiniInfoChip("T${recipe.tier}", Color(recipe.accentHex))
+                                        MiniInfoChip("${String.format("%.1fx", profitMult)} PROFIT", XColors.Green)
+                                    }
+                                    Text(recipe.description, color = XColors.TextMuted, fontSize = 9.5.sp)
+                                    Text(
+                                        "Materials: $matList",
+                                        color = if (can1) XColors.Green else XColors.TextSubtle,
+                                        fontSize = 9.sp,
+                                        style = TnumStyle
+                                    )
+                                    Text(
+                                        "Raw: ${formatCr(rawVal)} -> Crafted: ${formatCr(craftVal)} • Time: ${formatDuration(dur1)}",
+                                        color = XColors.OrangeBright,
+                                        fontSize = 9.5.sp,
+                                        style = TnumStyle
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Button(
+                                        onClick = { engine.startManufacturingJob(recipe.id, 1) },
+                                        enabled = can1,
+                                        colors = ButtonDefaults.buttonColors(containerColor = XColors.Orange, contentColor = XColors.BgDark),
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("BUILD 1x", fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { engine.startManufacturingJob(recipe.id, 5) },
+                                        enabled = can5,
+                                        border = BorderStroke(1.dp, if (can5) XColors.Orange else XColors.BorderDark),
+                                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("5x", color = if (can5) XColors.OrangeBright else XColors.TextSubtle, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            2 -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -493,7 +679,7 @@ private fun StationOverlay(state: GameState, engine: GameEngine) {
                 }
             }
 
-            2 -> {
+            3 -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -993,6 +1179,7 @@ private fun StarMapOverlay(state: GameState, engine: GameEngine) {
 @Composable
 private fun MoonFarmingOverlay(state: GameState, engine: GameEngine) {
     val maxExt = state.skillLevels[SkillType.MOON_HARVESTING] ?: 1
+    var confirmOfflineMoonId by remember { mutableStateOf<String?>(null) }
     Column(modifier = Modifier.fillMaxSize()) {
         OverlayHeader(
             title = "MOON FARMING & EXTRACTION",
@@ -1059,6 +1246,11 @@ private fun MoonFarmingOverlay(state: GameState, engine: GameEngine) {
                     TacticalSectionHeader("YOUR GALAXY-WIDE MOON EXTRACTORS", XColors.OrangeBright)
                 }
                 items(state.moonExtractors.values.toList()) { ex ->
+                    val sys = GalaxyMap.systemById[ex.systemId]
+                    val sysLabel = if (sys != null) "${sys.name} (${formatSec(sys.security)})" else ex.systemId
+                    val isConfirming = confirmOfflineMoonId == ex.moonId
+                    val upgradeInvested = (1 until ex.level).sumOf { 750_000L * it }
+                    val salvageCr = (500_000L + upgradeInvested) / 2L
                     TacticalGlassSurface(cornerRadius = 10.dp) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(10.dp),
@@ -1066,7 +1258,10 @@ private fun MoonFarmingOverlay(state: GameState, engine: GameEngine) {
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("${ex.moonName} [Tier ${ex.level}]", color = XColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("${ex.moonName} [Tier ${ex.level}]", color = XColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    MiniInfoChip(sysLabel, if ((sys?.security ?: 0.5) <= 0.0) XColors.Red else if ((sys?.security ?: 0.5) <= 0.4) XColors.OrangeBright else XColors.Green)
+                                }
                                 Text(
                                     "Stored: ${ex.storedUnits} / ${ex.maxStorageUnits} ${ex.oreType.displayName} (~${formatCr(ex.storedUnits * ex.oreType.basePrice)})",
                                     color = XColors.OrangeBright,
@@ -1091,6 +1286,28 @@ private fun MoonFarmingOverlay(state: GameState, engine: GameEngine) {
                                     ) {
                                         Text("UPG ${formatCr(750_000L * ex.level)}", color = XColors.OrangeBright, fontSize = 10.sp, style = TnumStyle)
                                     }
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        if (isConfirming) {
+                                            confirmOfflineMoonId = null
+                                            engine.decommissionMoonExtractor(ex.moonId)
+                                        } else {
+                                            confirmOfflineMoonId = ex.moonId
+                                        }
+                                    },
+                                    border = BorderStroke(1.dp, XColors.Red),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = if (isConfirming) XColors.Red else XColors.RedTint,
+                                        contentColor = if (isConfirming) XColors.TextPrimary else XColors.Red
+                                    )
+                                ) {
+                                    Text(
+                                        if (isConfirming) "CONFIRM (+${formatCr(salvageCr)})" else "OFFLINE",
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        style = TnumStyle
+                                    )
                                 }
                             }
                         }
@@ -1170,11 +1387,18 @@ private fun ConquestOverlay(state: GameState, engine: GameEngine) {
 
 @Composable
 private fun SkillsOverlay(state: GameState, engine: GameEngine) {
+    val maxSlots = state.maxConcurrentSkillTrainings()
+    val now = System.currentTimeMillis()
     Column(modifier = Modifier.fillMaxSize()) {
-        val activeText = state.activeTraining?.let { tr ->
-            val remSec = ((tr.endsAtMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
-            "Training: ${tr.skill.displayName} Lv ${tr.targetLevel} (${formatDuration(remSec)} left)"
-        } ?: "No active training — select a skill below (trains offline too!)"
+        val activeText = if (state.activeTrainings.isNotEmpty()) {
+            val summary = state.activeTrainings.joinToString(" • ") { tr ->
+                val remSec = ((tr.endsAtMs - now) / 1000L).coerceAtLeast(0L)
+                "${tr.skill.displayName} Lv ${tr.targetLevel} (${formatDuration(remSec)})"
+            }
+            "Slots ${state.activeTrainings.size}/$maxSlots • $summary"
+        } else {
+            "Slots 0/$maxSlots • Train Neural Multitasking to unlock up to 5 concurrent skills (trains offline!)"
+        }
 
         OverlayHeader(
             title = "PILOT SKILLS",
@@ -1189,7 +1413,9 @@ private fun SkillsOverlay(state: GameState, engine: GameEngine) {
         ) {
             items(SkillType.entries) { skill ->
                 val lvl = state.skillLevels[skill] ?: 1
-                val isTraining = state.activeTraining?.skill == skill
+                val activeTr = state.activeTrainings.firstOrNull { it.skill == skill }
+                val isTraining = activeTr != null
+                val hasFreeSlot = state.activeTrainings.size < maxSlots
                 TacticalGlassSurface(
                     cornerRadius = 10.dp,
                     accentColor = if (isTraining) XColors.Orange else if (lvl >= 5) XColors.Green.copy(alpha = 0.7f) else null
@@ -1200,7 +1426,10 @@ private fun SkillsOverlay(state: GameState, engine: GameEngine) {
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("${skill.displayName}  —  Lv $lvl / 5", color = XColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, style = TnumStyle)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("${skill.displayName}  —  Lv $lvl / 5", color = XColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, style = TnumStyle)
+                                MiniInfoChip(skill.category.uppercase(), XColors.Cyan)
+                            }
                             Text("${skill.description} (${skill.bonusPerLevel})", color = XColors.TextMuted, fontSize = 10.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 for (i in 1..5) {
@@ -1220,15 +1449,30 @@ private fun SkillsOverlay(state: GameState, engine: GameEngine) {
                             }
                         }
                         if (lvl < 5) {
-                            Button(
-                                onClick = { engine.startSkillTraining(skill) },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isTraining) XColors.RaisedDark else XColors.Orange,
-                                    contentColor = if (isTraining) XColors.OrangeBright else XColors.BgDark
-                                ),
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text(if (isTraining) "TRAINING..." else "TRAIN LV ${lvl + 1}", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                            if (isTraining && activeTr != null) {
+                                val remSec = ((activeTr.endsAtMs - now) / 1000L).coerceAtLeast(0L)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    MiniInfoChip(formatDuration(remSec), XColors.OrangeBright)
+                                    OutlinedButton(
+                                        onClick = { engine.cancelSkillTraining(skill) },
+                                        border = BorderStroke(1.dp, XColors.BorderHover),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("PAUSE", color = XColors.TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            } else {
+                                Button(
+                                    onClick = { engine.startSkillTraining(skill) },
+                                    enabled = hasFreeSlot,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (hasFreeSlot) XColors.Orange else XColors.RaisedDark,
+                                        contentColor = if (hasFreeSlot) XColors.BgDark else XColors.TextSubtle
+                                    ),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(if (hasFreeSlot) "TRAIN LV ${lvl + 1}" else "SLOTS FULL", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                }
                             }
                         } else {
                             MiniInfoChip("MAXED", XColors.Green)
@@ -1245,7 +1489,8 @@ private fun WealthOverlay(state: GameState, engine: GameEngine) {
     val elapsedHours = ((System.currentTimeMillis() - state.wealth.sessionStartMs) / 3_600_000.0).coerceAtLeast(1.0 / 60.0)
     val crPerHour = (state.wealth.sessionEarnedCr / elapsedHours).toLong()
     val totalLifetime = (state.wealth.lifetimeMiningCr + state.wealth.lifetimeRattingCr +
-        state.wealth.lifetimeMoonCr + state.wealth.lifetimeStashCr + state.wealth.lifetimeConquestCr).coerceAtLeast(1L)
+        state.wealth.lifetimeMoonCr + state.wealth.lifetimeStashCr + state.wealth.lifetimeConquestCr +
+        state.wealth.lifetimeIndustryCr).coerceAtLeast(1L)
 
     Column(modifier = Modifier.fillMaxSize()) {
         OverlayHeader(
@@ -1273,6 +1518,7 @@ private fun WealthOverlay(state: GameState, engine: GameEngine) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     TacticalSectionHeader("LIFETIME EARNINGS BY SOURCE", XColors.Orange)
                     WealthBarRow("Mining & Refining", state.wealth.lifetimeMiningCr, totalLifetime, XColors.Orange)
+                    WealthBarRow("Industrial Manufacturing", state.wealth.lifetimeIndustryCr, totalLifetime, XColors.Green)
                     WealthBarRow("Ratting Bounties (${state.wealth.totalRatsDestroyed} kills)", state.wealth.lifetimeRattingCr, totalLifetime, XColors.Red)
                     WealthBarRow("Moon Farming", state.wealth.lifetimeMoonCr, totalLifetime, XColors.OrangeBright)
                     WealthBarRow("Exploration Stashes (${state.wealth.totalStashesCracked} cracked)", state.wealth.lifetimeStashCr, totalLifetime, XColors.Cyan)

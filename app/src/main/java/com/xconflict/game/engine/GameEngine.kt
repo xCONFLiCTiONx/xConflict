@@ -30,6 +30,7 @@ class GameEngine(private val saveManager: SaveStorage) {
     @Volatile private var initialSyncDone = false
     private var droneAttackTimer = 0f
     private var offlineCheckTimer = 0f
+    private var beltRatRespawnTimer = 0f
     private var sentryFireTimer = 0f
     private var ratBeamTimer = 0f
     private var ratBeamSlot = 0
@@ -69,7 +70,7 @@ class GameEngine(private val saveManager: SaveStorage) {
             )
         )
         val hydrated = hydrateShipAndSystem(initial, warpToBeltOnFreshStart = (loaded == null))
-        var initialState = processOfflineProgress(hydrated)
+        var initialState = processOfflineProgress(hydrated, isResumeFromOffline = (loaded != null))
         if (initialState.settings.syncServerUrl.isNotBlank()) {
             initialState = initialState.copy(
                 syncStatusText = "Configured (rev #${initialState.syncRevision})"
@@ -96,19 +97,62 @@ class GameEngine(private val saveManager: SaveStorage) {
     private fun hydrateShipAndSystem(base: GameState, warpToBeltOnFreshStart: Boolean): GameState {
         val ship = base.activeShip
         val fitting = base.shipFittings[ship.id] ?: ship.defaultModules
-        val modules = buildInitialModules(fitting)
+        val modules = buildInitialModules(fitting).toMutableList()
         val shieldBonus = 1f + ((base.skillLevels[SkillType.SHIELD_OPS] ?: 1) - 1) * 0.08f
         val armorBonus = 1f + ((base.skillLevels[SkillType.ARMOR_OPS] ?: 1) - 1) * 0.08f
         val capBonus = 1f + ((base.skillLevels[SkillType.CAPACITOR] ?: 1) - 1) * 0.08f
         val sites = generateSitesForSystem(base.currentSystem, base.conqueredSystems[base.currentSystemId])
 
-        // Start undocked right outside the system's Citadel in its Safe Tether Sanctuary!
-        val startSite = sites.firstOrNull { it.type == WarpSiteType.STATION } ?: sites.first()
-        val entities = generateEntitiesForSite(base.currentSystem, startSite, base.conqueredSystems[base.currentSystemId])
+        // Restore the ship's last site & position on reload (so AFK miners stay right in the asteroid belt!)
+        val stationSite = sites.firstOrNull { it.type == WarpSiteType.STATION } ?: sites.first()
+        val restoredSite = if (!warpToBeltOnFreshStart && base.currentSiteId.isNotBlank()) {
+            sites.firstOrNull { it.id == base.currentSiteId } ?: stationSite
+        } else {
+            stationSite
+        }
+        val entities = generateEntitiesForSite(base.currentSystem, restoredSite, base.conqueredSystems[base.currentSystemId])
+        val isStation = restoredSite.type == WarpSiteType.STATION
+        val isBelt = restoredSite.type == WarpSiteType.ASTEROID_BELT
+        val restoredDocked = !warpToBeltOnFreshStart && base.flightMode == FlightMode.DOCKED && isStation
+        val restoredMode = when {
+            restoredDocked -> FlightMode.DOCKED
+            isBelt && (base.afkMiningActive || base.flightMode == FlightMode.ORBIT) -> FlightMode.ORBIT
+            else -> FlightMode.IDLE
+        }
+        val restoredX = if (!warpToBeltOnFreshStart && !isStation) base.shipX.coerceIn(-24f, 24f) else 0f
+        val restoredY = if (!warpToBeltOnFreshStart && !isStation) base.shipY.coerceIn(-6f, 6f) else 0f
+        val restoredZ = if (!warpToBeltOnFreshStart && !isStation) base.shipZ.coerceIn(-24f, 24f) else 4.5f
+        val dronesOut = if (warpToBeltOnFreshStart) ship.droneBandwidth > 0 else (base.dronesDeployed && ship.droneBandwidth > 0)
+
+        var selectedId: String? = null
+        val lockedIds = mutableListOf<String>()
+        if (isBelt) {
+            val nearestRock = entities
+                .filter { it.type == EntityType.ASTEROID }
+                .minByOrNull { hypot(it.x - restoredX, it.z - restoredZ) }
+            if (nearestRock != null) {
+                selectedId = nearestRock.id
+                lockedIds.add(nearestRock.id)
+                if (base.afkMiningActive || base.hasMiningModuleFitted()) {
+                    for (i in modules.indices) {
+                        val cat = GameCatalog.moduleById[modules[i].moduleId]?.category
+                        if (cat == ModuleCategory.MINING_LASER || cat == ModuleCategory.STRIP_MINER) {
+                            modules[i] = modules[i].copy(active = true, targetEntityId = nearestRock.id)
+                        }
+                    }
+                }
+            }
+        }
+
+        val welcomeMsg = when {
+            restoredDocked -> "Docked inside ${restoredSite.name} (${base.currentSystem.name} ${formatSec(base.currentSystem.security)})."
+            isBelt -> "Resumed in ${restoredSite.name} (${base.currentSystem.name} ${formatSec(base.currentSystem.security)}) — mining & drone guard active!"
+            else -> "Welcome to xConflict. Undocked inside ${restoredSite.name} Safe Tether (${base.currentSystem.name} ${formatSec(base.currentSystem.security)})."
+        }
 
         return base.copy(
             modules = modules,
-            dronesDeployed = ship.droneBandwidth > 0,
+            dronesDeployed = dronesOut,
             maxShield = ship.maxShield * shieldBonus,
             shield = ship.maxShield * shieldBonus,
             maxArmor = ship.maxArmor * armorBonus,
@@ -118,49 +162,77 @@ class GameEngine(private val saveManager: SaveStorage) {
             maxCapacitor = ship.maxCap * capBonus,
             capacitor = ship.maxCap * capBonus,
             warpSites = sites,
-            currentSiteId = startSite.id,
-            currentSiteName = startSite.name,
+            currentSiteId = restoredSite.id,
+            currentSiteName = restoredSite.name,
             entities = entities,
-            flightMode = FlightMode.IDLE,
-            shipX = 0f,
-            shipY = 0f,
-            shipZ = 4.5f,
-            shipYaw = 0f,
-            isInCitadelTether = true,
+            selectedEntityId = selectedId,
+            lockedEntityIds = lockedIds,
+            flightMode = restoredMode,
+            activeOverlay = if (restoredDocked) ActiveOverlay.STATION else ActiveOverlay.NONE,
+            shipX = restoredX,
+            shipY = restoredY,
+            shipZ = restoredZ,
+            shipYaw = if (!warpToBeltOnFreshStart && !isStation) base.shipYaw else 0f,
+            isInCitadelTether = isStation && !restoredDocked,
             logs = listOf(
                 CombatLogEntry(
                     System.currentTimeMillis(),
-                    "Welcome to xConflict. Undocked inside ${startSite.name} Safe Tether (${base.currentSystem.name} ${formatSec(base.currentSystem.security)}).",
+                    welcomeMsg,
                     0xFF22C55E
                 )
             )
         )
     }
 
-    private fun processOfflineProgress(state: GameState): GameState {
+    private fun processOfflineProgress(state: GameState, isResumeFromOffline: Boolean = false): GameState {
         val now = System.currentTimeMillis()
         var s = state
 
-        // 1. Offline skill training
-        s.activeTraining?.let { tr ->
-            if (now >= tr.endsAtMs) {
-                val newSkills = s.skillLevels.toMutableMap()
-                newSkills[tr.skill] = tr.targetLevel
-                s = s.copy(
-                    skillLevels = newSkills,
-                    activeTraining = null,
-                    logs = appendLog(s.logs, "Skill completed offline: ${tr.skill.displayName} Lv ${tr.targetLevel}!", 0xFF22C55E)
-                )
+        // 1. Offline / Live Multi-Skill Training (up to 5 concurrent slots)
+        val completedSkillNames = mutableListOf<String>()
+        if (s.activeTrainings.isNotEmpty()) {
+            val newSkills = s.skillLevels.toMutableMap()
+            val remaining = mutableListOf<SkillTrainingState>()
+            var logs = s.logs
+            for (tr in s.activeTrainings) {
+                if (now >= tr.endsAtMs) {
+                    newSkills[tr.skill] = tr.targetLevel.coerceIn(1, 5)
+                    completedSkillNames.add("${tr.skill.displayName} Lv ${tr.targetLevel}")
+                    logs = appendLog(logs, "Skill completed: ${tr.skill.displayName} Lv ${tr.targetLevel}!", 0xFF22C55E)
+                } else {
+                    remaining.add(tr)
+                }
+            }
+            if (completedSkillNames.isNotEmpty()) {
+                s = s.copy(skillLevels = newSkills, activeTrainings = remaining, logs = logs)
             }
         }
 
-        // 2. Offline moon extraction
+        // 2. Offline / Live Manufacturing Jobs completion
+        var jobsCompletedNow = 0
+        if (s.manufacturingJobs.any { !it.completed && now >= it.endsAtMs }) {
+            var logs = s.logs
+            val updatedJobs = s.manufacturingJobs.map { job ->
+                if (!job.completed && now >= job.endsAtMs) {
+                    jobsCompletedNow++
+                    val recipeName = ManufacturingCatalog.recipeById[job.recipeId]?.name ?: job.recipeId
+                    logs = appendLog(logs, "Manufacturing ready: ${job.quantity}x $recipeName! Deliver at Station.", 0xFF22C55E)
+                    job.copy(completed = true)
+                } else job
+            }
+            s = s.copy(manufacturingJobs = updatedJobs, logs = logs)
+        }
+
+        // 3. Offline / Live Moon Extraction
         val moonSkill = (s.skillLevels[SkillType.MOON_HARVESTING] ?: 1)
+        var totalMoonGained = 0
         val updatedExtractors = s.moonExtractors.mapValues { (_, ex) ->
             val elapsedSec = ((now - ex.lastTickMs) / 1000L).coerceIn(0L, 86_400L)
             val ratePerMin = (2.2 * ex.richness * (1.0 + (ex.level - 1) * 0.45) * (1.0 + (moonSkill - 1) * 0.12))
             val gained = ((elapsedSec / 60.0) * ratePerMin).toInt()
             if (gained > 0) {
+                val actualAdded = (ex.storedUnits + gained).coerceAtMost(ex.maxStorageUnits) - ex.storedUnits
+                totalMoonGained += actualAdded.coerceAtLeast(0)
                 ex.copy(
                     storedUnits = (ex.storedUnits + gained).coerceAtMost(ex.maxStorageUnits),
                     lastTickMs = now
@@ -169,7 +241,7 @@ class GameEngine(private val saveManager: SaveStorage) {
         }
         s = s.copy(moonExtractors = updatedExtractors)
 
-        // 3. Offline sovereignty tax
+        // 4. Offline / Live Sovereignty Tax
         val sovSkill = (s.skillLevels[SkillType.SOVEREIGNTY] ?: 1)
         var taxGained = 0L
         val updatedSov = s.conqueredSystems.mapValues { (_, cs) ->
@@ -193,7 +265,158 @@ class GameEngine(private val saveManager: SaveStorage) {
             )
         }
 
-        return s
+        // 5. Offline AFK Belt Mining (pure wall-clock elapsed delta — zero background process!)
+        val elapsedOfflineSec = if (isResumeFromOffline && s.lastActiveAtMs > 0L) {
+            ((now - s.lastActiveAtMs) / 1000L).coerceIn(0L, 86_400L)
+        } else 0L
+
+        var minedM3Total = 0.0
+        var minedSummary: String? = null
+        var ratsRepelled = 0
+        var ratBounties = 0L
+        var retreatedToCitadel = false
+        var retreatReason: String? = null
+
+        val inBelt = s.currentSiteId.startsWith("belt_") && s.flightMode != FlightMode.DOCKED
+        if (isResumeFromOffline && elapsedOfflineSec >= 30L && inBelt && s.hasMiningModuleFitted()) {
+            val defense = s.beltAfkDefensePower()
+            val threat = s.beltAfkThreatRequired()
+            val sec = s.currentSystem.security
+            if ((!s.dronesDeployed && sec < 0.9) || defense < threat) {
+                // Emergency warp back to Citadel Safe Tether so offline rats never unfairly destroy the ship
+                val stationSite = s.warpSites.firstOrNull { it.type == WarpSiteType.STATION }
+                if (stationSite != null) {
+                    val stationEntities = generateEntitiesForSite(s.currentSystem, stationSite, s.conqueredSystems[s.currentSystemId])
+                    retreatedToCitadel = true
+                    retreatReason = if (!s.dronesDeployed) {
+                        "Drones were recalled — ship retreated to ${stationSite.name} Safe Tether."
+                    } else {
+                        "Belt pirate threat (${threat.toInt()}) exceeded drone/tank guard (${defense.toInt()}) — retreated to ${stationSite.name}."
+                    }
+                    s = s.copy(
+                        currentSiteId = stationSite.id,
+                        currentSiteName = stationSite.name,
+                        entities = stationEntities,
+                        selectedEntityId = null,
+                        lockedEntityIds = emptyList(),
+                        flightMode = FlightMode.IDLE,
+                        shipX = 0f, shipY = 0f, shipZ = 4.5f,
+                        isInCitadelTether = true,
+                        afkMiningActive = false,
+                        logs = appendLog(s.logs, "AFK Safety Retreat: $retreatReason", 0xFFFAAD3F)
+                    )
+                }
+            } else {
+                // Drones held off the belt pirates! Calculate offline ore yield & pirate bounties.
+                val miningSkillMult = 1.0 + ((s.skillLevels[SkillType.MINING] ?: 1) - 1) * 0.10
+                val stripSkillMult = 1.0 + ((s.skillLevels[SkillType.STRIP_MINING] ?: 1) - 1) * 0.12
+                val droneSkillMult = 1.0 + ((s.skillLevels[SkillType.DRONE_OPS] ?: 1) - 1) * 0.10
+                val passiveMiningMult = 1.0 + s.modules.sumOf { m ->
+                    val d = GameCatalog.moduleById[m.moduleId]
+                    if (d?.category == ModuleCategory.MINING_UPGRADE) d.powerValue.toDouble() else 0.0
+                }
+                val shipBonus = 1.0 + s.activeShip.miningBonusPct / 100.0
+                var m3PerSec = 0.0
+                for (m in s.modules) {
+                    val def = GameCatalog.moduleById[m.moduleId] ?: continue
+                    if (def.category == ModuleCategory.MINING_LASER || def.category == ModuleCategory.STRIP_MINER) {
+                        val sk = if (def.category == ModuleCategory.STRIP_MINER) stripSkillMult else miningSkillMult
+                        m3PerSec += (def.powerValue * shipBonus * sk * passiveMiningMult) / def.cycleSeconds.coerceAtLeast(1f)
+                    }
+                }
+                // Drones spend ~80% of offline time mining and ~20% repelling belt rats
+                if (s.dronesDeployed && s.activeShip.droneBandwidth > 0) {
+                    m3PerSec += (5.0 * s.activeShip.droneBandwidth * droneSkillMult / 2.2) * 0.80
+                }
+
+                val freeM3 = (s.oreHoldCapacityM3() - s.oreHoldUsedM3()).coerceAtLeast(0.0)
+                val targetM3 = (m3PerSec * elapsedOfflineSec).coerceAtMost(freeM3)
+                val ores = s.currentSystem.availableOres()
+                val nextHold = s.oreHold.toMutableMap()
+                val addedParts = mutableListOf<String>()
+                if (targetM3 > 0.5 && ores.isNotEmpty()) {
+                    // Weight slightly toward richer ores in this system
+                    val totalWeight = ores.indices.sumOf { (it + 1).toDouble() }
+                    for ((idx, ore) in ores.withIndex()) {
+                        val shareM3 = targetM3 * ((idx + 1).toDouble() / totalWeight)
+                        val units = (shareM3 / ore.volumeM3).toInt()
+                        if (units > 0) {
+                            nextHold[ore] = (nextHold[ore] ?: 0) + units
+                            minedM3Total += units * ore.volumeM3
+                            addedParts.add("${units}u ${ore.displayName}")
+                        }
+                    }
+                    minedSummary = addedParts.take(3).joinToString(", ")
+                }
+
+                // Belt NPC waves repelled by drones
+                val waveIntervalSec = when {
+                    sec <= -0.5 -> 120L
+                    sec <= 0.0 -> 150L
+                    sec <= 0.4 -> 180L
+                    else -> 260L
+                }
+                val bountyPerRat = when {
+                    sec <= -0.5 -> 58_000L
+                    sec <= 0.0 -> 18_500L
+                    sec <= 0.4 -> 5_400L
+                    else -> 1_450L
+                }
+                ratsRepelled = (elapsedOfflineSec / waveIntervalSec).toInt().coerceIn(0, 120)
+                ratBounties = ratsRepelled * bountyPerRat
+
+                var logs = s.logs
+                if (minedM3Total > 0.0) {
+                    logs = appendLog(
+                        logs,
+                        "AFK Belt Mining (${formatDuration(elapsedOfflineSec)}): +${minedM3Total.toInt()} m³ ($minedSummary)!",
+                        0xFF22C55E
+                    )
+                }
+                if (ratsRepelled > 0) {
+                    logs = appendLog(
+                        logs,
+                        "Drones repelled $ratsRepelled belt pirates offline (+${formatCr(ratBounties)} bounties)!",
+                        0xFF38BDF8
+                    )
+                }
+                s = s.copy(
+                    credits = s.credits + ratBounties,
+                    oreHold = nextHold,
+                    wealth = s.wealth.copy(
+                        lifetimeRattingCr = s.wealth.lifetimeRattingCr + ratBounties,
+                        sessionEarnedCr = s.wealth.sessionEarnedCr + ratBounties,
+                        totalOreMinedM3 = s.wealth.totalOreMinedM3 + minedM3Total,
+                        totalRatsDestroyed = s.wealth.totalRatsDestroyed + ratsRepelled
+                    ),
+                    logs = logs
+                )
+            }
+        }
+
+        if (isResumeFromOffline && elapsedOfflineSec >= 30L) {
+            val anythingHappened = minedM3Total > 0.0 || ratsRepelled > 0 || retreatedToCitadel ||
+                totalMoonGained > 0 || jobsCompletedNow > 0 || completedSkillNames.isNotEmpty() || taxGained > 0L
+            if (anythingHappened) {
+                s = s.copy(
+                    offlineSummary = OfflineProgressSummary(
+                        elapsedSeconds = elapsedOfflineSec,
+                        minedOreM3 = minedM3Total,
+                        minedOreSummary = minedSummary,
+                        ratsRepelled = ratsRepelled,
+                        ratBountiesCr = ratBounties,
+                        retreatedToCitadel = retreatedToCitadel,
+                        retreatReason = retreatReason,
+                        moonOreUnits = totalMoonGained,
+                        jobsCompleted = jobsCompletedNow,
+                        skillsCompleted = completedSkillNames,
+                        sovTaxCr = taxGained
+                    )
+                )
+            }
+        }
+
+        return s.copy(lastActiveAtMs = now)
     }
 
     fun startLoop() {
@@ -215,7 +438,12 @@ class GameEngine(private val saveManager: SaveStorage) {
     fun pauseAndSave() {
         val now = System.currentTimeMillis()
         val stamped = _liveState.updateAndGet {
-            if (hasUnsavedProgress || it.saveUpdatedAtMs == 0L) it.copy(saveUpdatedAtMs = now) else it
+            val isMiningInBelt = it.currentSiteId.startsWith("belt_") && it.flightMode != FlightMode.DOCKED && it.hasMiningModuleFitted()
+            it.copy(
+                saveUpdatedAtMs = if (hasUnsavedProgress || it.saveUpdatedAtMs == 0L || isMiningInBelt) now else it.saveUpdatedAtMs,
+                lastActiveAtMs = now,
+                afkMiningActive = isMiningInBelt
+            )
         }
         _state.value = stamped
         lastAutoSaveMs = now
@@ -228,10 +456,18 @@ class GameEngine(private val saveManager: SaveStorage) {
     }
 
     fun shutdown() {
-        val stamped = _liveState.updateAndGet { it.copy(saveUpdatedAtMs = System.currentTimeMillis()) }
+        val now = System.currentTimeMillis()
+        val stamped = _liveState.updateAndGet {
+            val isMiningInBelt = it.currentSiteId.startsWith("belt_") && it.flightMode != FlightMode.DOCKED && it.hasMiningModuleFitted()
+            it.copy(saveUpdatedAtMs = now, lastActiveAtMs = now, afkMiningActive = isMiningInBelt)
+        }
         saveManager.save(stamped)
         simJob?.cancel()
         scope.cancel()
+    }
+
+    fun dismissOfflineSummary() {
+        updateAction { it.copy(offlineSummary = null) }
     }
 
     private fun scheduleCloudPush(debounceMs: Long = 1_200L) {
@@ -508,7 +744,7 @@ class GameEngine(private val saveManager: SaveStorage) {
             offlineCheckTimer += dt
             if (offlineCheckTimer >= 5.0f) {
                 offlineCheckTimer = 0f
-                s = processOfflineProgress(s)
+                s = processOfflineProgress(s, isResumeFromOffline = false)
             }
 
             // Smart timed autosave: only writes & syncs every 2 minutes if progression actually changed
@@ -1092,6 +1328,41 @@ class GameEngine(private val saveManager: SaveStorage) {
                 )
             }
 
+            // Periodic belt pirate respawn while mining in asteroid belts so drones actively defend!
+            if (s.currentSiteId.startsWith("belt_") && s.flightMode != FlightMode.WARPING && s.flightMode != FlightMode.JUMPING) {
+                val activeRats = entities.count { it.type == EntityType.PIRATE_RAT }
+                val maxBeltRats = when {
+                    s.currentSystem.security <= 0.0 -> 2
+                    s.currentSystem.security <= 0.4 -> 1
+                    s.currentSystem.security <= 0.8 -> 1
+                    else -> 0
+                }
+                if (maxBeltRats > 0 && activeRats < maxBeltRats) {
+                    beltRatRespawnTimer += dt
+                    val respawnInterval = when {
+                        s.currentSystem.security <= 0.0 -> 95f
+                        s.currentSystem.security <= 0.4 -> 125f
+                        else -> 180f
+                    }
+                    if (beltRatRespawnTimer >= respawnInterval) {
+                        beltRatRespawnTimer = 0f
+                        val rng = Random(now)
+                        val tier = when {
+                            s.currentSystem.security <= -0.5 -> 4
+                            s.currentSystem.security <= 0.0 -> 3
+                            s.currentSystem.security <= 0.4 -> 2
+                            else -> 1
+                        }
+                        val ang = rng.nextFloat() * (PI * 2f).toFloat()
+                        val newRat = createPirateRat("belt_wave_${now}", tier, shipX + cos(ang) * 14f, shipZ + sin(ang) * 14f, rng)
+                        entities.add(newRat)
+                        logs = appendLog(logs, "Belt Pirate warped in: ${newRat.name}! Drones engaging.", 0xFFFAAD3F)
+                    }
+                } else {
+                    beltRatRespawnTimer = 0f
+                }
+            }
+
             // Friendly Sentry Turrets assist against nearby hostile pirates
             sentryFireTimer += dt
             if (sentryFireTimer >= 1.8f) {
@@ -1236,10 +1507,12 @@ class GameEngine(private val saveManager: SaveStorage) {
             next.moonHold != prev.moonHold ||
             next.lootHold != prev.lootHold ||
             next.skillLevels != prev.skillLevels ||
-            next.activeTraining != prev.activeTraining ||
+            next.activeTrainings != prev.activeTrainings ||
+            next.manufacturingJobs != prev.manufacturingJobs ||
             next.conqueredSystems != prev.conqueredSystems ||
             next.moonExtractors != prev.moonExtractors ||
-            next.currentSystemId != prev.currentSystemId
+            next.currentSystemId != prev.currentSystemId ||
+            next.currentSiteId != prev.currentSiteId
 
         val milestoneInTick = (next.flightMode == FlightMode.DOCKED && prev.flightMode != FlightMode.DOCKED) ||
             next.currentSystemId != prev.currentSystemId ||
@@ -2303,6 +2576,126 @@ class GameEngine(private val saveManager: SaveStorage) {
         }
     }
 
+    fun decommissionMoonExtractor(moonId: String) {
+        updateAndPersist { s ->
+            val ex = s.moonExtractors[moonId] ?: return@updateAndPersist s
+            val nextHangarMoons = s.hangarMoonOres.toMutableMap()
+            if (ex.storedUnits > 0) {
+                nextHangarMoons[ex.oreType] = (nextHangarMoons[ex.oreType] ?: 0) + ex.storedUnits
+            }
+            // Refund 50% of deployment + upgrade costs as salvage credits
+            val upgradeInvested = (1 until ex.level).sumOf { 750_000L * it }
+            val salvageCr = (500_000L + upgradeInvested) / 2L
+            val oreNote = if (ex.storedUnits > 0) ", banked ${ex.storedUnits}x ${ex.oreType.displayName}" else ""
+            s.copy(
+                credits = s.credits + salvageCr,
+                hangarMoonOres = nextHangarMoons,
+                moonExtractors = s.moonExtractors - moonId,
+                logs = appendLog(
+                    s.logs,
+                    "Took ${ex.moonName} Extractor offline (+${formatCr(salvageCr)} salvage$oreNote). Slot freed!",
+                    0xFFFAAD3F
+                )
+            )
+        }
+    }
+
+    // === OFFLINE INDUSTRIAL MANUFACTURING (~2x ORE PROFIT) ===
+
+    fun startManufacturingJob(recipeId: String, quantity: Int = 1) {
+        val qty = quantity.coerceIn(1, 50)
+        updateAndPersist { s ->
+            val recipe = ManufacturingCatalog.recipeById[recipeId] ?: return@updateAndPersist s
+            val activeSlots = s.manufacturingJobs.count { !it.completed }
+            val maxSlots = s.maxManufacturingSlots()
+            if (activeSlots >= maxSlots) {
+                return@updateAndPersist s.copy(
+                    logs = appendLog(s.logs, "All $maxSlots manufacturing lines busy! Train Industrial Production for more slots.", 0xFFFAAD3F)
+                )
+            }
+            val hasMinerals = recipe.mineralCosts.all { (m, req) -> (s.hangarMinerals[m] ?: 0) >= req * qty }
+            val hasMoonOres = recipe.moonOreCosts.all { (m, req) -> (s.hangarMoonOres[m] ?: 0) >= req * qty }
+            if (!hasMinerals || !hasMoonOres) {
+                return@updateAndPersist s.copy(
+                    logs = appendLog(s.logs, "Not enough refined minerals / moon ore in Hangar for ${qty}x ${recipe.name}.", 0xFFEF4444)
+                )
+            }
+            val nextMin = s.hangarMinerals.toMutableMap()
+            recipe.mineralCosts.forEach { (m, req) ->
+                val rem = (nextMin[m] ?: 0) - req * qty
+                if (rem <= 0) nextMin.remove(m) else nextMin[m] = rem
+            }
+            val nextMoon = s.hangarMoonOres.toMutableMap()
+            recipe.moonOreCosts.forEach { (m, req) ->
+                val rem = (nextMoon[m] ?: 0) - req * qty
+                if (rem <= 0) nextMoon.remove(m) else nextMoon[m] = rem
+            }
+            val now = System.currentTimeMillis()
+            val durationSec = (recipe.baseDurationSeconds * qty * s.manufacturingTimeMultiplier()).toLong().coerceAtLeast(15L)
+            val job = ManufacturingJob(
+                id = "mfg_${now}_${UUID.randomUUID().toString().take(5)}",
+                recipeId = recipe.id,
+                quantity = qty,
+                startedAtMs = now,
+                endsAtMs = now + durationSec * 1000L,
+                completed = false
+            )
+            s.copy(
+                hangarMinerals = nextMin,
+                hangarMoonOres = nextMoon,
+                manufacturingJobs = s.manufacturingJobs + job,
+                logs = appendLog(
+                    s.logs,
+                    "Started manufacturing ${qty}x ${recipe.name} (${formatDuration(durationSec)}, runs offline!).",
+                    0xFF38BDF8
+                )
+            )
+        }
+    }
+
+    fun collectManufacturingJob(jobId: String) {
+        updateAndPersist { s ->
+            val job = s.manufacturingJobs.firstOrNull { it.id == jobId && it.completed } ?: return@updateAndPersist s
+            val recipe = ManufacturingCatalog.recipeById[job.recipeId] ?: return@updateAndPersist s
+            val sovMarketBonus = if (s.conqueredSystems[s.currentSystemId]?.hasOutpost == true) 0.10 else 0.0
+            val marketMult = s.currentSystem.marketPriceMultiplier + sovMarketBonus
+            val payout = (recipe.baseSellPrice * job.quantity * marketMult * s.manufacturingValueMultiplier()).toLong()
+            s.copy(
+                credits = s.credits + payout,
+                manufacturingJobs = s.manufacturingJobs.filterNot { it.id == jobId },
+                wealth = s.wealth.copy(
+                    lifetimeIndustryCr = s.wealth.lifetimeIndustryCr + payout,
+                    sessionEarnedCr = s.wealth.sessionEarnedCr + payout
+                ),
+                logs = appendLog(s.logs, "Delivered & sold ${job.quantity}x ${recipe.name} for +${formatCr(payout)}!", 0xFF22C55E)
+            )
+        }
+    }
+
+    fun collectAllCompletedManufacturingJobs() {
+        updateAndPersist { s ->
+            val ready = s.manufacturingJobs.filter { it.completed }
+            if (ready.isEmpty()) return@updateAndPersist s
+            val sovMarketBonus = if (s.conqueredSystems[s.currentSystemId]?.hasOutpost == true) 0.10 else 0.0
+            val marketMult = s.currentSystem.marketPriceMultiplier + sovMarketBonus
+            val skillMult = s.manufacturingValueMultiplier()
+            var totalPayout = 0L
+            for (job in ready) {
+                val recipe = ManufacturingCatalog.recipeById[job.recipeId] ?: continue
+                totalPayout += (recipe.baseSellPrice * job.quantity * marketMult * skillMult).toLong()
+            }
+            s.copy(
+                credits = s.credits + totalPayout,
+                manufacturingJobs = s.manufacturingJobs.filterNot { it.completed },
+                wealth = s.wealth.copy(
+                    lifetimeIndustryCr = s.wealth.lifetimeIndustryCr + totalPayout,
+                    sessionEarnedCr = s.wealth.sessionEarnedCr + totalPayout
+                ),
+                logs = appendLog(s.logs, "Delivered ${ready.size} completed manufacturing jobs for +${formatCr(totalPayout)}!", 0xFF22C55E)
+            )
+        }
+    }
+
     // === CONQUEST UPGRADES ===
 
     fun upgradeConqueredSystem(systemId: String, upgradeType: String) {
@@ -2347,12 +2740,37 @@ class GameEngine(private val saveManager: SaveStorage) {
         updateAndPersist { s ->
             val currentLvl = s.skillLevels[skill] ?: 1
             if (currentLvl >= 5) return@updateAndPersist s
+            if (s.activeTrainings.any { it.skill == skill }) return@updateAndPersist s
+            val maxSlots = s.maxConcurrentSkillTrainings()
+            if (s.activeTrainings.size >= maxSlots) {
+                return@updateAndPersist s.copy(
+                    logs = appendLog(
+                        s.logs,
+                        "All $maxSlots skill training slots in use! Train Neural Multitasking for up to 5 concurrent slots.",
+                        0xFFFAAD3F
+                    )
+                )
+            }
             val targetLvl = currentLvl + 1
             val durationSec = skill.baseTrainSeconds * (1L shl (targetLvl - 1)) * (targetLvl - 1)
             val endsAt = System.currentTimeMillis() + durationSec * 1000L
             s.copy(
-                activeTraining = SkillTrainingState(skill, targetLvl, endsAt),
-                logs = appendLog(s.logs, "Training ${skill.displayName} Lv $targetLvl (${formatDuration(durationSec)}).", 0xFF38BDF8)
+                activeTrainings = s.activeTrainings + SkillTrainingState(skill, targetLvl, endsAt),
+                logs = appendLog(
+                    s.logs,
+                    "Training ${skill.displayName} Lv $targetLvl (${formatDuration(durationSec)}) [${s.activeTrainings.size + 1}/$maxSlots slots].",
+                    0xFF38BDF8
+                )
+            )
+        }
+    }
+
+    fun cancelSkillTraining(skill: SkillType) {
+        updateAndPersist { s ->
+            if (s.activeTrainings.none { it.skill == skill }) return@updateAndPersist s
+            s.copy(
+                activeTrainings = s.activeTrainings.filterNot { it.skill == skill },
+                logs = appendLog(s.logs, "Paused training for ${skill.displayName} — slot freed.", 0xFFFAAD3F)
             )
         }
     }
@@ -2512,8 +2930,8 @@ class GameEngine(private val saveManager: SaveStorage) {
                     val angle = (i.toFloat() / rockCount) * (PI * 1.4f).toFloat() - 2.2f
                     val dist = 7.5f + rng.nextFloat() * 11f
                     val ore = ores[rng.nextInt(ores.size)]
-                    val baseUnits = (400..1600).random(rng)
-                    val units = ((baseUnits / ore.volumeM3.coerceAtLeast(0.4)) * sizeBoost).toInt().coerceIn(35, 3500)
+                    val baseUnits = (1000..3600).random(rng)
+                    val units = ((baseUnits / ore.volumeM3.coerceAtLeast(0.4)) * sizeBoost).toInt().coerceIn(90, 12_000)
                     list.add(
                         SpaceEntity(
                             id = "rock_${site.id}_$i",

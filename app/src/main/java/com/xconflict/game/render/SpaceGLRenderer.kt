@@ -110,6 +110,42 @@ class SpaceGLRenderer(
     private lateinit var dustBuffer: FloatBuffer
     private var dustVertexCount = 0
 
+    // Cached GLSL uniform & attribute locations (eliminates per-draw JNI string lookups)
+    private var pbrUMvp = -1; private var pbrUModel = -1; private var pbrUSunDir = -1
+    private var pbrUNebula = -1; private var pbrUEye = -1; private var pbrUTint = -1
+    private var pbrUAccent = -1; private var pbrUMatType = -1; private var pbrUAlpha = -1; private var pbrUTime = -1
+    private var pbrAPos = -1; private var pbrANorm = -1; private var pbrACol = -1; private var pbrAEm = -1
+
+    private var fxUMvp = -1; private var fxUModel = -1; private var fxUColor = -1
+    private var fxUMode = -1; private var fxUTime = -1; private var fxUEye = -1
+    private var fxUSunDir = -1; private var fxUPlanetCenter = -1; private var fxUPlanetRadius = -1
+    private var fxAPos = -1; private var fxANorm = -1
+
+    private var beamUMvp = -1; private var beamUColor = -1; private var beamUTime = -1
+    private var beamAPos = -1; private var beamAUv = -1
+
+    private var lineUMvp = -1; private var lineUColor = -1; private var lineUIsPoint = -1
+    private var lineAPos = -1
+
+    private fun uploadMeshToVbo(mesh: MeshData): MeshData {
+        val ids = IntArray(1)
+        GLES30.glGenBuffers(1, ids, 0)
+        val vbo = ids[0]
+        if (vbo != 0) {
+            mesh.buffer.position(0)
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
+            GLES30.glBufferData(
+                GLES30.GL_ARRAY_BUFFER,
+                mesh.vertexCount * 40,
+                mesh.buffer,
+                GLES30.GL_STATIC_DRAW
+            )
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+            mesh.vboId = vbo
+        }
+        return mesh
+    }
+
     // Matrices
     private val projMatrix = FloatArray(16)
     private val viewMatrix = FloatArray(16)
@@ -138,35 +174,75 @@ class SpaceGLRenderer(
         blurProgram = createProgram("BLUR", POST_VERT, BLUR_FRAG)
         compositeProgram = createProgram("COMP", POST_VERT, COMPOSITE_FRAG)
 
+        // Cache hot-path uniform and attribute locations once
+        pbrUMvp = GLES30.glGetUniformLocation(pbrProgram, "uMvp")
+        pbrUModel = GLES30.glGetUniformLocation(pbrProgram, "uModel")
+        pbrUSunDir = GLES30.glGetUniformLocation(pbrProgram, "uSunDir")
+        pbrUNebula = GLES30.glGetUniformLocation(pbrProgram, "uNebula")
+        pbrUEye = GLES30.glGetUniformLocation(pbrProgram, "uEye")
+        pbrUTint = GLES30.glGetUniformLocation(pbrProgram, "uTint")
+        pbrUAccent = GLES30.glGetUniformLocation(pbrProgram, "uAccent")
+        pbrUMatType = GLES30.glGetUniformLocation(pbrProgram, "uMatType")
+        pbrUAlpha = GLES30.glGetUniformLocation(pbrProgram, "uAlpha")
+        pbrUTime = GLES30.glGetUniformLocation(pbrProgram, "uTime")
+        pbrAPos = GLES30.glGetAttribLocation(pbrProgram, "aPos")
+        pbrANorm = GLES30.glGetAttribLocation(pbrProgram, "aNorm")
+        pbrACol = GLES30.glGetAttribLocation(pbrProgram, "aColor")
+        pbrAEm = GLES30.glGetAttribLocation(pbrProgram, "aEmissive")
+
+        fxUMvp = GLES30.glGetUniformLocation(fxProgram, "uMvp")
+        fxUModel = GLES30.glGetUniformLocation(fxProgram, "uModel")
+        fxUColor = GLES30.glGetUniformLocation(fxProgram, "uColor")
+        fxUMode = GLES30.glGetUniformLocation(fxProgram, "uMode")
+        fxUTime = GLES30.glGetUniformLocation(fxProgram, "uTime")
+        fxUEye = GLES30.glGetUniformLocation(fxProgram, "uEye")
+        fxUSunDir = GLES30.glGetUniformLocation(fxProgram, "uSunDir")
+        fxUPlanetCenter = GLES30.glGetUniformLocation(fxProgram, "uPlanetCenter")
+        fxUPlanetRadius = GLES30.glGetUniformLocation(fxProgram, "uPlanetRadius")
+        fxAPos = GLES30.glGetAttribLocation(fxProgram, "aPos")
+        fxANorm = GLES30.glGetAttribLocation(fxProgram, "aNorm")
+
+        beamUMvp = GLES30.glGetUniformLocation(beamProgram, "uMvp")
+        beamUColor = GLES30.glGetUniformLocation(beamProgram, "uColor")
+        beamUTime = GLES30.glGetUniformLocation(beamProgram, "uTime")
+        beamAPos = GLES30.glGetAttribLocation(beamProgram, "aPos")
+        beamAUv = GLES30.glGetAttribLocation(beamProgram, "aUv")
+
+        lineUMvp = GLES30.glGetUniformLocation(lineProgram, "uMvp")
+        lineUColor = GLES30.glGetUniformLocation(lineProgram, "uColor")
+        lineUIsPoint = GLES30.glGetUniformLocation(lineProgram, "uIsPoint")
+        lineAPos = GLES30.glGetAttribLocation(lineProgram, "aPos")
+
         val quad = floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)
         quadBuffer = ByteBuffer.allocateDirect(quad.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
             put(quad); position(0)
         }
         beamQuadBuffer = ByteBuffer.allocateDirect(4 * 5 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
 
-        citadelMesh = MeshFactory.createCitadelMesh()
-        citadelRingMesh = MeshFactory.createCitadelOuterRingMesh()
-        stargateMesh = MeshFactory.createStargateMesh()
+        // Upload static procedural meshes once to GPU VBOs for zero per-frame CPU->GPU vertex streaming
+        citadelMesh = uploadMeshToVbo(MeshFactory.createCitadelMesh())
+        citadelRingMesh = uploadMeshToVbo(MeshFactory.createCitadelOuterRingMesh())
+        stargateMesh = uploadMeshToVbo(MeshFactory.createStargateMesh())
         for (id in 0..7) {
-            shipMeshes[id] = MeshFactory.createShipMesh(id)
+            shipMeshes[id] = uploadMeshToVbo(MeshFactory.createShipMesh(id))
         }
-        pirateFrigateMesh = MeshFactory.createPirateShipMesh(3)
-        pirateCruiserMesh = MeshFactory.createPirateShipMesh(4)
-        pirateDreadMesh = MeshFactory.createPirateShipMesh(5)
+        pirateFrigateMesh = uploadMeshToVbo(MeshFactory.createPirateShipMesh(3))
+        pirateCruiserMesh = uploadMeshToVbo(MeshFactory.createPirateShipMesh(4))
+        pirateDreadMesh = uploadMeshToVbo(MeshFactory.createPirateShipMesh(5))
         asteroidMeshes = listOf(
-            MeshFactory.createAsteroidVariant(0),
-            MeshFactory.createAsteroidVariant(1),
-            MeshFactory.createAsteroidVariant(2)
+            uploadMeshToVbo(MeshFactory.createAsteroidVariant(0)),
+            uploadMeshToVbo(MeshFactory.createAsteroidVariant(1)),
+            uploadMeshToVbo(MeshFactory.createAsteroidVariant(2))
         )
-        sphereMesh = MeshFactory.createSmoothSphereMesh()
-        flatRingMesh = MeshFactory.createFlatRingDiskMesh()
-        sovHubMesh = MeshFactory.createSovHubMesh()
-        stashVaultMesh = MeshFactory.createStashVaultMesh()
-        wreckMesh = MeshFactory.createWreckMesh()
-        sentryMesh = MeshFactory.createSentryTurretMesh()
-        droneMesh = MeshFactory.createDroneMesh()
-        thrusterMesh = MeshFactory.createThrusterConeMesh()
-        portalDiscMesh = MeshFactory.createPortalDiscMesh()
+        sphereMesh = uploadMeshToVbo(MeshFactory.createSmoothSphereMesh())
+        flatRingMesh = uploadMeshToVbo(MeshFactory.createFlatRingDiskMesh())
+        sovHubMesh = uploadMeshToVbo(MeshFactory.createSovHubMesh())
+        stashVaultMesh = uploadMeshToVbo(MeshFactory.createStashVaultMesh())
+        wreckMesh = uploadMeshToVbo(MeshFactory.createWreckMesh())
+        sentryMesh = uploadMeshToVbo(MeshFactory.createSentryTurretMesh())
+        droneMesh = uploadMeshToVbo(MeshFactory.createDroneMesh())
+        thrusterMesh = uploadMeshToVbo(MeshFactory.createThrusterConeMesh())
+        portalDiscMesh = uploadMeshToVbo(MeshFactory.createPortalDiscMesh())
 
         val (cb, cv) = MeshFactory.createCircleLineBuffer()
         circleBuffer = cb
@@ -1042,44 +1118,46 @@ class SpaceGLRenderer(
         Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
 
         GLES30.glUseProgram(pbrProgram)
-        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(pbrProgram, "uMvp"), 1, false, mvpMatrix, 0)
-        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(pbrProgram, "uModel"), 1, false, modelMatrix, 0)
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(pbrProgram, "uSunDir"), sunX, sunY, sunZ)
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(pbrProgram, "uNebula"), nr, ng, nb)
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(pbrProgram, "uEye"), eyeX, eyeY, eyeZ)
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(pbrProgram, "uTint"), tintR, tintG, tintB)
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(pbrProgram, "uAccent"), accentR, accentG, accentB)
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(pbrProgram, "uMatType"), matType)
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(pbrProgram, "uAlpha"), alpha)
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(pbrProgram, "uTime"), timeSec)
+        GLES30.glUniformMatrix4fv(pbrUMvp, 1, false, mvpMatrix, 0)
+        GLES30.glUniformMatrix4fv(pbrUModel, 1, false, modelMatrix, 0)
+        GLES30.glUniform3f(pbrUSunDir, sunX, sunY, sunZ)
+        GLES30.glUniform3f(pbrUNebula, nr, ng, nb)
+        GLES30.glUniform3f(pbrUEye, eyeX, eyeY, eyeZ)
+        GLES30.glUniform3f(pbrUTint, tintR, tintG, tintB)
+        GLES30.glUniform3f(pbrUAccent, accentR, accentG, accentB)
+        GLES30.glUniform1i(pbrUMatType, matType)
+        GLES30.glUniform1f(pbrUAlpha, alpha)
+        GLES30.glUniform1f(pbrUTime, timeSec)
 
-        val posLoc = GLES30.glGetAttribLocation(pbrProgram, "aPos")
-        val normLoc = GLES30.glGetAttribLocation(pbrProgram, "aNorm")
-        val colLoc = GLES30.glGetAttribLocation(pbrProgram, "aColor")
-        val emLoc = GLES30.glGetAttribLocation(pbrProgram, "aEmissive")
+        GLES30.glEnableVertexAttribArray(pbrAPos)
+        GLES30.glEnableVertexAttribArray(pbrANorm)
+        GLES30.glEnableVertexAttribArray(pbrACol)
+        GLES30.glEnableVertexAttribArray(pbrAEm)
 
-        mesh.buffer.position(0)
-        GLES30.glEnableVertexAttribArray(posLoc)
-        GLES30.glVertexAttribPointer(posLoc, 3, GLES30.GL_FLOAT, false, 40, mesh.buffer)
+        if (mesh.vboId != 0) {
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, mesh.vboId)
+            GLES30.glVertexAttribPointer(pbrAPos, 3, GLES30.GL_FLOAT, false, 40, 0)
+            GLES30.glVertexAttribPointer(pbrANorm, 3, GLES30.GL_FLOAT, false, 40, 12)
+            GLES30.glVertexAttribPointer(pbrACol, 3, GLES30.GL_FLOAT, false, 40, 24)
+            GLES30.glVertexAttribPointer(pbrAEm, 1, GLES30.GL_FLOAT, false, 40, 36)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, mesh.vertexCount)
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+        } else {
+            mesh.buffer.position(0)
+            GLES30.glVertexAttribPointer(pbrAPos, 3, GLES30.GL_FLOAT, false, 40, mesh.buffer)
+            mesh.buffer.position(3)
+            GLES30.glVertexAttribPointer(pbrANorm, 3, GLES30.GL_FLOAT, false, 40, mesh.buffer)
+            mesh.buffer.position(6)
+            GLES30.glVertexAttribPointer(pbrACol, 3, GLES30.GL_FLOAT, false, 40, mesh.buffer)
+            mesh.buffer.position(9)
+            GLES30.glVertexAttribPointer(pbrAEm, 1, GLES30.GL_FLOAT, false, 40, mesh.buffer)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, mesh.vertexCount)
+        }
 
-        mesh.buffer.position(3)
-        GLES30.glEnableVertexAttribArray(normLoc)
-        GLES30.glVertexAttribPointer(normLoc, 3, GLES30.GL_FLOAT, false, 40, mesh.buffer)
-
-        mesh.buffer.position(6)
-        GLES30.glEnableVertexAttribArray(colLoc)
-        GLES30.glVertexAttribPointer(colLoc, 3, GLES30.GL_FLOAT, false, 40, mesh.buffer)
-
-        mesh.buffer.position(9)
-        GLES30.glEnableVertexAttribArray(emLoc)
-        GLES30.glVertexAttribPointer(emLoc, 1, GLES30.GL_FLOAT, false, 40, mesh.buffer)
-
-        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, mesh.vertexCount)
-
-        GLES30.glDisableVertexAttribArray(posLoc)
-        GLES30.glDisableVertexAttribArray(normLoc)
-        GLES30.glDisableVertexAttribArray(colLoc)
-        GLES30.glDisableVertexAttribArray(emLoc)
+        GLES30.glDisableVertexAttribArray(pbrAPos)
+        GLES30.glDisableVertexAttribArray(pbrANorm)
+        GLES30.glDisableVertexAttribArray(pbrACol)
+        GLES30.glDisableVertexAttribArray(pbrAEm)
     }
 
     private fun drawFxMesh(
@@ -1102,28 +1180,33 @@ class SpaceGLRenderer(
         Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
 
         GLES30.glUseProgram(fxProgram)
-        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(fxProgram, "uMvp"), 1, false, mvpMatrix, 0)
-        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(fxProgram, "uModel"), 1, false, modelMatrix, 0)
-        GLES30.glUniform4f(GLES30.glGetUniformLocation(fxProgram, "uColor"), r, g, b, alpha)
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(fxProgram, "uMode"), mode)
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(fxProgram, "uTime"), timeSec)
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(fxProgram, "uEye"), eyeX, eyeY, eyeZ)
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(fxProgram, "uSunDir"), sunX, sunY, sunZ)
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(fxProgram, "uPlanetCenter"), planetX, planetY, planetZ)
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(fxProgram, "uPlanetRadius"), planetR)
+        GLES30.glUniformMatrix4fv(fxUMvp, 1, false, mvpMatrix, 0)
+        GLES30.glUniformMatrix4fv(fxUModel, 1, false, modelMatrix, 0)
+        GLES30.glUniform4f(fxUColor, r, g, b, alpha)
+        GLES30.glUniform1i(fxUMode, mode)
+        GLES30.glUniform1f(fxUTime, timeSec)
+        GLES30.glUniform3f(fxUEye, eyeX, eyeY, eyeZ)
+        GLES30.glUniform3f(fxUSunDir, sunX, sunY, sunZ)
+        GLES30.glUniform3f(fxUPlanetCenter, planetX, planetY, planetZ)
+        GLES30.glUniform1f(fxUPlanetRadius, planetR)
 
-        val posLoc = GLES30.glGetAttribLocation(fxProgram, "aPos")
-        val normLoc = GLES30.glGetAttribLocation(fxProgram, "aNorm")
-        mesh.buffer.position(0)
-        GLES30.glEnableVertexAttribArray(posLoc)
-        GLES30.glVertexAttribPointer(posLoc, 3, GLES30.GL_FLOAT, false, 40, mesh.buffer)
-        mesh.buffer.position(3)
-        GLES30.glEnableVertexAttribArray(normLoc)
-        GLES30.glVertexAttribPointer(normLoc, 3, GLES30.GL_FLOAT, false, 40, mesh.buffer)
-
-        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, mesh.vertexCount)
-        GLES30.glDisableVertexAttribArray(posLoc)
-        GLES30.glDisableVertexAttribArray(normLoc)
+        GLES30.glEnableVertexAttribArray(fxAPos)
+        GLES30.glEnableVertexAttribArray(fxANorm)
+        if (mesh.vboId != 0) {
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, mesh.vboId)
+            GLES30.glVertexAttribPointer(fxAPos, 3, GLES30.GL_FLOAT, false, 40, 0)
+            GLES30.glVertexAttribPointer(fxANorm, 3, GLES30.GL_FLOAT, false, 40, 12)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, mesh.vertexCount)
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+        } else {
+            mesh.buffer.position(0)
+            GLES30.glVertexAttribPointer(fxAPos, 3, GLES30.GL_FLOAT, false, 40, mesh.buffer)
+            mesh.buffer.position(3)
+            GLES30.glVertexAttribPointer(fxANorm, 3, GLES30.GL_FLOAT, false, 40, mesh.buffer)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, mesh.vertexCount)
+        }
+        GLES30.glDisableVertexAttribArray(fxAPos)
+        GLES30.glDisableVertexAttribArray(fxANorm)
     }
 
     private fun drawBillboardBeam(
@@ -1152,22 +1235,20 @@ class SpaceGLRenderer(
         beamQuadBuffer.position(0)
 
         GLES30.glUseProgram(beamProgram)
-        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(beamProgram, "uMvp"), 1, false, vpMatrix, 0)
-        GLES30.glUniform3f(GLES30.glGetUniformLocation(beamProgram, "uColor"), r, g, b)
-        GLES30.glUniform1f(GLES30.glGetUniformLocation(beamProgram, "uTime"), timeSec)
+        GLES30.glUniformMatrix4fv(beamUMvp, 1, false, vpMatrix, 0)
+        GLES30.glUniform3f(beamUColor, r, g, b)
+        GLES30.glUniform1f(beamUTime, timeSec)
 
-        val posLoc = GLES30.glGetAttribLocation(beamProgram, "aPos")
-        val uvLoc = GLES30.glGetAttribLocation(beamProgram, "aUv")
         beamQuadBuffer.position(0)
-        GLES30.glEnableVertexAttribArray(posLoc)
-        GLES30.glVertexAttribPointer(posLoc, 3, GLES30.GL_FLOAT, false, 20, beamQuadBuffer)
+        GLES30.glEnableVertexAttribArray(beamAPos)
+        GLES30.glVertexAttribPointer(beamAPos, 3, GLES30.GL_FLOAT, false, 20, beamQuadBuffer)
         beamQuadBuffer.position(3)
-        GLES30.glEnableVertexAttribArray(uvLoc)
-        GLES30.glVertexAttribPointer(uvLoc, 2, GLES30.GL_FLOAT, false, 20, beamQuadBuffer)
+        GLES30.glEnableVertexAttribArray(beamAUv)
+        GLES30.glVertexAttribPointer(beamAUv, 2, GLES30.GL_FLOAT, false, 20, beamQuadBuffer)
 
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
-        GLES30.glDisableVertexAttribArray(posLoc)
-        GLES30.glDisableVertexAttribArray(uvLoc)
+        GLES30.glDisableVertexAttribArray(beamAPos)
+        GLES30.glDisableVertexAttribArray(beamAUv)
     }
 
     private fun drawCircleRing(x: Float, y: Float, z: Float, radius: Float, r: Float, g: Float, b: Float, a: Float, widthPx: Float) {
@@ -1178,15 +1259,15 @@ class SpaceGLRenderer(
 
         GLES30.glUseProgram(lineProgram)
         GLES30.glLineWidth(widthPx)
-        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(lineProgram, "uMvp"), 1, false, mvpMatrix, 0)
-        GLES30.glUniform4f(GLES30.glGetUniformLocation(lineProgram, "uColor"), r, g, b, a)
+        GLES30.glUniformMatrix4fv(lineUMvp, 1, false, mvpMatrix, 0)
+        GLES30.glUniform4f(lineUColor, r, g, b, a)
+        GLES30.glUniform1i(lineUIsPoint, 0)
 
-        val posLoc = GLES30.glGetAttribLocation(lineProgram, "aPos")
         circleBuffer.position(0)
-        GLES30.glEnableVertexAttribArray(posLoc)
-        GLES30.glVertexAttribPointer(posLoc, 3, GLES30.GL_FLOAT, false, 0, circleBuffer)
+        GLES30.glEnableVertexAttribArray(lineAPos)
+        GLES30.glVertexAttribPointer(lineAPos, 3, GLES30.GL_FLOAT, false, 0, circleBuffer)
         GLES30.glDrawArrays(GLES30.GL_LINE_LOOP, 0, circleVertexCount)
-        GLES30.glDisableVertexAttribArray(posLoc)
+        GLES30.glDisableVertexAttribArray(lineAPos)
     }
 
     private fun drawTacticalTicks(x: Float, y: Float, z: Float, radius: Float, r: Float, g: Float, b: Float, a: Float) {
@@ -1197,15 +1278,15 @@ class SpaceGLRenderer(
 
         GLES30.glUseProgram(lineProgram)
         GLES30.glLineWidth(1.4f)
-        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(lineProgram, "uMvp"), 1, false, mvpMatrix, 0)
-        GLES30.glUniform4f(GLES30.glGetUniformLocation(lineProgram, "uColor"), r, g, b, a)
+        GLES30.glUniformMatrix4fv(lineUMvp, 1, false, mvpMatrix, 0)
+        GLES30.glUniform4f(lineUColor, r, g, b, a)
+        GLES30.glUniform1i(lineUIsPoint, 0)
 
-        val posLoc = GLES30.glGetAttribLocation(lineProgram, "aPos")
         ticksBuffer.position(0)
-        GLES30.glEnableVertexAttribArray(posLoc)
-        GLES30.glVertexAttribPointer(posLoc, 3, GLES30.GL_FLOAT, false, 0, ticksBuffer)
+        GLES30.glEnableVertexAttribArray(lineAPos)
+        GLES30.glVertexAttribPointer(lineAPos, 3, GLES30.GL_FLOAT, false, 0, ticksBuffer)
         GLES30.glDrawArrays(GLES30.GL_LINES, 0, ticksVertexCount)
-        GLES30.glDisableVertexAttribArray(posLoc)
+        GLES30.glDisableVertexAttribArray(lineAPos)
     }
 
     private fun drawSpaceDust(
@@ -1222,10 +1303,9 @@ class SpaceGLRenderer(
         Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
 
         GLES30.glUseProgram(lineProgram)
-        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(lineProgram, "uMvp"), 1, false, mvpMatrix, 0)
+        GLES30.glUniformMatrix4fv(lineUMvp, 1, false, mvpMatrix, 0)
 
         val speed = sqrt(velX * velX + velY * velY + velZ * velZ)
-        val posLoc = GLES30.glGetAttribLocation(lineProgram, "aPos")
 
         if (isWarping || speed > 0.6f) {
             val sx = if (isWarping) fx * 1.9f else (velX / speed) * (speed * 0.14f).coerceIn(0.18f, 1.4f)
@@ -1243,18 +1323,20 @@ class SpaceGLRenderer(
             }
             dustStreakBuffer.position(0)
             GLES30.glLineWidth(1.5f)
-            GLES30.glUniform4f(GLES30.glGetUniformLocation(lineProgram, "uColor"), 0.72f, 0.88f, 1.0f, if (isWarping) 0.45f else 0.24f)
-            GLES30.glEnableVertexAttribArray(posLoc)
-            GLES30.glVertexAttribPointer(posLoc, 3, GLES30.GL_FLOAT, false, 0, dustStreakBuffer)
+            GLES30.glUniform1i(lineUIsPoint, 0)
+            GLES30.glUniform4f(lineUColor, 0.72f, 0.88f, 1.0f, if (isWarping) 0.45f else 0.24f)
+            GLES30.glEnableVertexAttribArray(lineAPos)
+            GLES30.glVertexAttribPointer(lineAPos, 3, GLES30.GL_FLOAT, false, 0, dustStreakBuffer)
             GLES30.glDrawArrays(GLES30.GL_LINES, 0, dustVertexCount * 2)
-            GLES30.glDisableVertexAttribArray(posLoc)
+            GLES30.glDisableVertexAttribArray(lineAPos)
         } else {
-            GLES30.glUniform4f(GLES30.glGetUniformLocation(lineProgram, "uColor"), 0.74f, 0.86f, 1.0f, 0.22f)
+            GLES30.glUniform1i(lineUIsPoint, 1)
+            GLES30.glUniform4f(lineUColor, 0.78f, 0.89f, 1.0f, 0.34f)
             dustBuffer.position(0)
-            GLES30.glEnableVertexAttribArray(posLoc)
-            GLES30.glVertexAttribPointer(posLoc, 3, GLES30.GL_FLOAT, false, 0, dustBuffer)
+            GLES30.glEnableVertexAttribArray(lineAPos)
+            GLES30.glVertexAttribPointer(lineAPos, 3, GLES30.GL_FLOAT, false, 0, dustBuffer)
             GLES30.glDrawArrays(GLES30.GL_POINTS, 0, dustVertexCount)
-            GLES30.glDisableVertexAttribArray(posLoc)
+            GLES30.glDisableVertexAttribArray(lineAPos)
         }
     }
 
@@ -1390,32 +1472,37 @@ class SpaceGLRenderer(
             void main() {
                 vec3 rd = normalize(uCamFwd + vNdc.x * uAspect * uTanHalfFov * uCamRight + vNdc.y * uTanHalfFov * uCamUp);
 
-                // Deep obsidian-navy cosmos + tilted Milky Way + lightweight 5-tap FBM nebula & dark dust rifts
-                float band = exp(-pow((rd.y * 0.78 - rd.x * 0.48 + rd.z * 0.22) * 3.1, 2.0));
-                float n1 = fbm3(rd * 2.5 + vec3(0.0, uTime * 0.0025, 0.0));
-                float n2 = fbm2(rd * 5.1 + vec3(n1 * 0.85, -2.1, -uTime * 0.004));
-                float dustRift = smoothstep(0.47, 0.76, n2);
+                // Deep obsidian-navy cosmos + tilted Milky Way + ridged ionized nebula filaments & dark molecular dust rifts
+                float band = exp(-pow((rd.y * 0.78 - rd.x * 0.48 + rd.z * 0.22) * 2.8, 2.0));
+                float n1 = fbm3(rd * 2.4 + vec3(0.0, uTime * 0.0022, 0.0));
+                float n2 = fbm2(rd * 5.2 + vec3(n1 * 0.92, -2.1, -uTime * 0.0035));
+                float ridge = 1.0 - abs(n2 * 2.0 - 1.0);
+                float filament = pow(clamp(ridge, 0.0, 1.0), 3.4) * smoothstep(0.28, 0.78, n1 + band * 0.35);
+                float dustRift = smoothstep(0.45, 0.78, n2);
 
-                vec3 col = vec3(0.005, 0.008, 0.015);
-                vec3 nebColorA = uNebula * 0.88;
-                vec3 nebColorB = mix(vec3(0.10, 0.36, 0.68), vec3(0.95, 0.50, 0.22), smoothstep(0.35, 0.75, n1));
-                float cloud = smoothstep(0.34, 0.86, n1 * 0.68 + band * 0.48);
-                col += mix(nebColorA, nebColorB, n2 * 0.85) * cloud * (0.95 - dustRift * 0.78);
-                col += vec3(0.055, 0.085, 0.145) * band * (0.55 - dustRift * 0.42);
+                vec3 col = vec3(0.004, 0.007, 0.014);
+                vec3 nebColorA = uNebula * 0.95;
+                vec3 nebColorB = mix(vec3(0.08, 0.38, 0.72), vec3(0.92, 0.46, 0.20), smoothstep(0.32, 0.76, n1));
+                vec3 ionColor = mix(vec3(0.26, 0.74, 0.96), vec3(1.0, 0.62, 0.30), smoothstep(0.4, 0.8, n1));
+                float cloud = smoothstep(0.30, 0.84, n1 * 0.68 + band * 0.52);
+                col += mix(nebColorA, nebColorB, n2 * 0.85) * cloud * (1.05 - dustRift * 0.82);
+                col += ionColor * filament * (0.42 + band * 0.38);
+                col += vec3(0.055, 0.088, 0.155) * band * (0.62 - dustRift * 0.48);
 
                 // 3-tier crisp pinpoint starfield (hero, medium, fine dust)
                 col += starLayer(rd, 48.0, 0.980, 0.070, 0.65) * 1.45;
                 col += starLayer(rd, 96.0, 0.972, 0.055, 0.0) * 0.85;
                 col += starLayer(rd, 175.0, 0.964, 0.042, 0.0) * 0.42;
 
-                // Blazing Local Sun + Multi-exponent Corona + Anamorphic Flare
+                // Blazing Local Sun + Limb-Darkened Photosphere + Volumetric Corona + Subtle Anamorphic Flare
                 vec3 sunN = normalize(uSunDir);
                 float sDot = max(dot(rd, sunN), 0.0);
-                float sunDisc = smoothstep(0.9972, 0.9988, sDot);
-                float corona = pow(sDot, 80.0) * 1.15 + pow(sDot, 12.0) * 0.24 + pow(sDot, 4.0) * 0.06;
-                float flareLine = exp(-abs(dot(rd - sunN, uCamUp)) * 46.0) * pow(sDot, 10.0) * 0.55;
-                vec3 sunCol = vec3(1.0, 0.80, 0.50);
-                col += sunCol * corona + vec3(1.0, 0.97, 0.90) * sunDisc * 2.8 + vec3(0.36, 0.76, 1.0) * flareLine;
+                float sunDisc = smoothstep(0.9970, 0.9988, sDot);
+                float limbDark = smoothstep(0.9970, 0.9996, sDot);
+                float corona = pow(sDot, 96.0) * 1.35 + pow(sDot, 16.0) * 0.28 + pow(sDot, 4.5) * 0.085;
+                float flareLine = exp(-abs(dot(rd - sunN, uCamUp)) * 48.0) * pow(sDot, 10.0) * 0.52;
+                vec3 sunCol = mix(vec3(1.0, 0.66, 0.34), vec3(1.0, 0.94, 0.84), limbDark);
+                col += vec3(1.0, 0.78, 0.48) * corona + sunCol * sunDisc * 2.9 + vec3(0.36, 0.76, 1.0) * flareLine;
 
                 // Warp / Stargate Jump Hyperspace Tunnel
                 float tunnelAmt = max(uWarp, uJump);
@@ -1482,28 +1569,59 @@ class SpaceGLRenderer(
                 return a2 / max(3.14159 * denom * denom, 0.001);
             }
 
+            vec3 fresnelSchlick(float cosTheta, vec3 F0) {
+                return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+            }
+
+            vec3 perturbNormal(vec3 N, vec3 pos, float height, float strength) {
+                vec3 dPosX = dFdx(pos);
+                vec3 dPosY = dFdy(pos);
+                float dHx = dFdx(height);
+                float dHy = dFdy(height);
+                vec3 r1 = cross(dPosY, N);
+                vec3 r2 = cross(N, dPosX);
+                float det = dot(dPosX, r1);
+                if (abs(det) < 1e-6) return N;
+                vec3 grad = sign(det) * (dHx * r1 + dHy * r2);
+                return normalize(abs(det) * N - grad * strength);
+            }
+
+            vec3 applySpaceHaze(vec3 lit, vec3 V, vec3 L, float dist) {
+                // Subtle volumetric nebula depth fog + sunward Mie scattering for cinematic scale
+                float fogAmt = 1.0 - exp(-max(dist - 12.0, 0.0) * 0.0115);
+                float mie = pow(max(dot(-V, L), 0.0), 6.0);
+                vec3 fogCol = mix(uNebula * 0.24 + vec3(0.012, 0.018, 0.032), vec3(0.85, 0.58, 0.34) * 0.28 + uNebula * 0.35, mie * 0.55);
+                return mix(lit, fogCol, clamp(fogAmt * 0.58, 0.0, 0.52));
+            }
+
             void main() {
                 vec3 N = normalize(vNorm);
                 vec3 L = normalize(uSunDir);
-                vec3 V = normalize(uEye - vWorldPos);
+                vec3 toEye = uEye - vWorldPos;
+                float camDist = length(toEye);
+                vec3 V = toEye / max(camDist, 1e-4);
                 vec3 H = normalize(L + V);
                 vec3 rimFillDir = normalize(-L + vec3(0.0, 0.35, 0.0));
 
                 vec3 baseCol = vColor * uTint;
 
                 if (uMatType == 1) {
-                    // Asteroid smooth rock strata & glistening crystalline ore veins
-                    float strata = sin(vLocalPos.y * 12.0 + vLocalPos.x * 5.0) * 0.5 + 0.5;
-                    float microRock = 0.92 + 0.08 * sin(vLocalPos.x * 23.0 + vLocalPos.z * 19.0) * cos(vLocalPos.y * 21.0);
+                    // Asteroid craggy rock strata, screen-space normal bump, crevice AO & glistening ore veins
+                    float crag = sin(vLocalPos.x * 7.5 + sin(vLocalPos.z * 5.2)) * cos(vLocalPos.y * 8.4 - vLocalPos.x * 4.1);
+                    float microRock = sin(vLocalPos.x * 21.0 + vLocalPos.z * 18.0) * cos(vLocalPos.y * 19.0);
+                    float rockH = crag * 0.65 + microRock * 0.35;
+                    N = perturbNormal(N, vWorldPos, rockH, 0.16);
+                    float creviceAO = smoothstep(-0.85, 0.55, rockH);
                     float vein = sin(vLocalPos.x * 11.5 + vLocalPos.y * 9.2) * cos(vLocalPos.z * 10.5 - vLocalPos.x * 6.5);
-                    float oreSpark = smoothstep(0.40, 0.82, vein);
-                    baseCol = mix(baseCol * (0.84 + 0.24 * strata) * microRock, uAccent * 1.25, oreSpark * 0.88);
+                    float oreSpark = smoothstep(0.42, 0.84, vein);
+                    baseCol = mix(baseCol * (0.62 + 0.42 * creviceAO), uAccent * 1.18, oreSpark * 0.86);
                     float diff = max(dot(N, L), 0.0);
-                    float back = max(dot(N, rimFillDir), 0.0) * 0.22;
-                    float spec = ggxSpec(N, H, mix(0.68, 0.22, oreSpark)) * 0.45;
-                    float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-                    vec3 lit = baseCol * (vec3(0.05, 0.055, 0.075) + uNebula * 0.32 + diff * vec3(1.12, 1.02, 0.90) + back * uNebula);
-                    lit += uAccent * oreSpark * 0.42 + uAccent * spec * oreSpark + mix(uNebula, vec3(0.32, 0.72, 1.0), 0.35) * rim * 0.40;
+                    float back = max(dot(N, rimFillDir), 0.0) * 0.20;
+                    float spec = ggxSpec(N, H, mix(0.76, 0.18, oreSpark)) * 0.55;
+                    float rim = pow(1.0 - max(dot(N, V), 0.0), 3.2);
+                    vec3 lit = baseCol * (vec3(0.04, 0.045, 0.065) + uNebula * 0.28 + diff * vec3(1.16, 1.04, 0.90) + back * uNebula);
+                    lit += uAccent * oreSpark * 0.38 + uAccent * spec * oreSpark + mix(uNebula, vec3(0.32, 0.72, 1.0), 0.35) * rim * 0.34;
+                    lit = applySpaceHaze(lit, V, L, camDist);
                     fragColor = vec4(lit, uAlpha);
                     return;
                 }
@@ -1514,7 +1632,7 @@ class SpaceGLRenderer(
                     float bands = 0.5 + 0.5 * sin(vLocalPos.y * 12.0 + swirl * 2.1);
                     float cont = sin(vLocalPos.x * 2.7 + swirl * 0.9) * cos(vLocalPos.z * 2.4 + vLocalPos.y * 1.8);
                     float detail = 0.5 + 0.5 * sin(vLocalPos.x * 14.0 + vLocalPos.z * 13.0) * cos(vLocalPos.y * 15.0);
-                    baseCol = mix(baseCol * 0.56, baseCol * (1.24 + 0.16 * detail), smoothstep(-0.22, 0.42, cont));
+                    baseCol = mix(baseCol * 0.54, baseCol * (1.24 + 0.16 * detail), smoothstep(-0.22, 0.42, cont));
                     baseCol = mix(baseCol, vec3(0.92, 0.96, 1.0), bands * 0.26);
 
                     float ndl = dot(N, L);
@@ -1522,8 +1640,8 @@ class SpaceGLRenderer(
                     float terminator = exp(-pow((ndl + 0.02) * 5.2, 2.0));
                     float rim = pow(1.0 - max(dot(N, V), 0.0), 3.4);
 
-                    vec3 lit = baseCol * (vec3(0.022, 0.028, 0.048) + diff * 1.15);
-                    lit += vec3(0.95, 0.45, 0.18) * terminator * 0.22;
+                    vec3 lit = baseCol * (vec3(0.020, 0.026, 0.046) + diff * 1.15);
+                    lit += vec3(0.95, 0.45, 0.18) * terminator * 0.24;
                     if (uAccent.r > 0.5 && ndl < 0.10) {
                         float cities = smoothstep(0.66, 0.92, sin(vLocalPos.x * 26.0 + swirl) * cos(vLocalPos.z * 26.0) * sin(vLocalPos.y * 18.0));
                         lit += vec3(1.0, 0.72, 0.28) * cities * smoothstep(0.10, -0.25, ndl) * 0.95;
@@ -1533,35 +1651,57 @@ class SpaceGLRenderer(
                     return;
                 }
 
-                // MatType 0 (Smooth Aerospace Starships) & MatType 3 (Citadels / Stargates with lit architectural deck windows)
+                // MatType 0 (Metallic Aerospace Starships) & MatType 3 (Citadels / Stargates)
                 float panelShade = 1.0;
                 float pHash = 0.5;
+                float panelHeight = 0.0;
+                float metallic = 0.74;
                 if (uMatType == 3) {
                     vec3 pScale = vec3(7.0, 18.0, 7.0);
                     vec3 pCell = floor(vLocalPos * pScale);
                     pHash = fract(sin(dot(pCell, vec3(12.9898, 78.233, 45.164))) * 43758.5453);
                     vec3 pFrac = abs(fract(vLocalPos * pScale) - 0.5);
-                    float seam = smoothstep(0.46, 0.495, max(pFrac.x, max(pFrac.y, pFrac.z)));
-                    panelShade = mix(0.88, 1.08, pHash) * (1.0 - seam * 0.20);
+                    float seam = smoothstep(0.45, 0.495, max(pFrac.x, max(pFrac.y, pFrac.z)));
+                    panelHeight = (1.0 - seam) * (0.5 + 0.5 * pHash);
+                    panelShade = mix(0.84, 1.08, pHash) * (1.0 - seam * 0.26);
+                    metallic = 0.68;
+                    N = perturbNormal(N, vWorldPos, panelHeight, 0.12);
                 } else {
-                    // Continuous brushed aerospace titanium sheen (zero blocky 3D voxel squares on curved hulls)
-                    float sheen = 0.96 + 0.06 * sin(vLocalPos.z * 14.0 + abs(vLocalPos.x) * 8.0);
-                    float microGroove = smoothstep(0.47, 0.498, abs(fract(vLocalPos.z * 2.2) - 0.5));
-                    panelShade = sheen * (1.0 - microGroove * 0.12);
-                    pHash = 0.35 + 0.30 * sin(vLocalPos.z * 6.0);
+                    // Interlocking machined aerospace hull plates + brushed titanium grain + beveled panel seams
+                    vec3 hullScale = vec3(5.5, 6.5, 3.8);
+                    vec3 pCell = floor(vLocalPos * hullScale);
+                    pHash = fract(sin(dot(pCell, vec3(19.19, 73.13, 37.71))) * 43758.5453);
+                    vec3 pFrac = abs(fract(vLocalPos * hullScale) - 0.5);
+                    float seamZ = smoothstep(0.455, 0.495, pFrac.z);
+                    float seamX = smoothstep(0.465, 0.496, pFrac.x);
+                    float seam = max(seamZ, seamX * 0.75);
+                    float brushed = 0.96 + 0.04 * sin(vLocalPos.z * 42.0 + vLocalPos.x * 16.0);
+                    panelHeight = (1.0 - seam) * (0.65 + 0.35 * pHash);
+                    panelShade = mix(0.86, 1.10, pHash) * brushed * (1.0 - seam * 0.24);
+                    N = perturbNormal(N, vWorldPos, panelHeight, 0.10);
                 }
                 baseCol *= panelShade;
 
                 float ndl = max(dot(N, L), 0.0);
+                float ndv = max(dot(N, V), 0.0);
                 float rimFill = max(dot(N, rimFillDir), 0.0) * 0.28;
-                float rough = mix(0.24, 0.42, pHash);
-                float spec = ggxSpec(N, H, rough) * 0.32;
-                float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.8);
+                float rough = mix(0.22, 0.44, pHash);
+                vec3 F0 = mix(vec3(0.04), baseCol, metallic);
+                vec3 F = fresnelSchlick(max(dot(H, V), 0.0), F0);
+                float D = ggxSpec(N, H, rough);
+                vec3 kD = (1.0 - F) * (1.0 - metallic);
 
-                vec3 ambient = vec3(0.06, 0.07, 0.10) + uNebula * 0.38;
-                vec3 lit = baseCol * (ambient + ndl * vec3(1.16, 1.08, 0.96) + rimFill * mix(uNebula, vec3(0.30, 0.55, 0.85), 0.5));
-                lit += vec3(1.0, 0.96, 0.90) * spec * mix(0.65, 1.25, pHash);
-                lit += mix(uNebula, vec3(0.30, 0.80, 1.0), 0.52) * fresnel * 0.58;
+                // Procedural cosmic environment reflection (nebula + starlight bounce on metallic hulls)
+                vec3 R = reflect(-V, N);
+                float envBand = exp(-pow((R.y * 0.78 - R.x * 0.48 + R.z * 0.22) * 3.0, 2.0));
+                vec3 envCol = uNebula * (0.35 + 0.55 * envBand) + vec3(0.18, 0.24, 0.34) * (0.5 + 0.5 * R.y);
+                float envSun = pow(max(dot(R, L), 0.0), mix(36.0, 8.0, rough));
+                envCol += vec3(1.0, 0.88, 0.72) * envSun * 0.75;
+
+                vec3 ambient = (vec3(0.045, 0.055, 0.080) + uNebula * 0.32) * (0.78 + 0.22 * N.y);
+                vec3 lit = baseCol * kD * (ambient + ndl * vec3(1.22, 1.12, 0.98) + rimFill * mix(uNebula, vec3(0.28, 0.54, 0.86), 0.5));
+                lit += F * D * ndl * vec3(1.15, 1.08, 0.98) * 0.42;
+                lit += F * envCol * (1.0 - rough * 0.65) * 0.68;
 
                 // Fine architectural micro-window strips along central Citadel decks (giant sense of scale)
                 float radialR = length(vLocalPos.xz);
@@ -1578,6 +1718,7 @@ class SpaceGLRenderer(
 
                 // HDR Emissive elements (bridge slits, nav lights, hangar apertures, engine cores)
                 lit += vColor * vEmissive * 1.65;
+                lit = applySpaceHaze(lit, V, L, camDist);
 
                 fragColor = vec4(lit, uAlpha);
             }
@@ -1723,15 +1864,23 @@ class SpaceGLRenderer(
             uniform mat4 uMvp;
             void main() {
                 gl_Position = uMvp * vec4(aPos, 1.0);
-                gl_PointSize = 2.6;
+                gl_PointSize = 4.2;
             }
         """
 
         private const val LINE_FRAG = """#version 300 es
             precision mediump float;
             uniform vec4 uColor;
+            uniform int uIsPoint;
             out vec4 fragColor;
             void main() {
+                if (uIsPoint == 1) {
+                    vec2 p = gl_PointCoord - 0.5;
+                    float r = length(p) * 2.0;
+                    float soft = exp(-r * r * 3.8);
+                    fragColor = vec4(uColor.rgb, uColor.a * soft);
+                    return;
+                }
                 fragColor = uColor;
             }
         """

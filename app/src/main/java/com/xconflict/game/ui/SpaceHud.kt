@@ -1,5 +1,6 @@
 package com.xconflict.game.ui
 
+import com.xconflict.game.engine.formatDuration
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.animation.core.*
@@ -196,11 +197,21 @@ fun SpaceHud(
                     }
                 }
 
-                // Live Safety / Danger / Cloak / Tether Status Pill
+                // Live Safety / Danger / Cloak / Tether / AFK Belt Guard Status Pill
+                val inBelt = state.currentSiteId.startsWith("belt_") && state.flightMode != FlightMode.DOCKED
+                val afkDef = state.beltAfkDefensePower().toInt()
+                val afkThreat = state.beltAfkThreatRequired().toInt()
+                val afkSafe = state.dronesDeployed && afkDef >= afkThreat
                 val statusBadge: Triple<String, Color, Color>? = when {
                     state.dangerAlertText != null -> Triple(state.dangerAlertText, XColors.Red, XColors.RedTint)
                     state.isInCitadelTether -> Triple("CITADEL TETHER • SAFE", XColors.Green, XColors.GreenTint)
                     state.gateCloakRemainingSec > 0f -> Triple("GATE CLOAK ${ceil(state.gateCloakRemainingSec).toInt()}s", XColors.Cyan, XColors.CyanTint)
+                    inBelt && state.hasMiningModuleFitted() && afkSafe -> Triple("AFK MINING SAFE • DRONES GUARD", XColors.Green, XColors.GreenTint)
+                    inBelt && state.hasMiningModuleFitted() -> Triple(
+                        if (!state.dronesDeployed) "DEPLOY DRONES FOR AFK GUARD" else "AFK RISK (DEF $afkDef/$afkThreat)",
+                        XColors.OrangeBright,
+                        XColors.OrangeTint
+                    )
                     state.currentSystem.security >= 0.5 -> Triple("CONCORD SECURE", XColors.Cyan, XColors.CardGlass)
                     else -> null
                 }
@@ -258,9 +269,9 @@ fun SpaceHud(
                             }
                             NeoComItem(
                                 icon = Icons.Rounded.School,
-                                label = "SKILLS",
-                                accent = if (state.activeTraining != null) XColors.Green else XColors.TextPrimary,
-                                showDot = state.activeTraining != null
+                                label = if (state.activeTrainings.isNotEmpty()) "SKL ${state.activeTrainings.size}/${state.maxConcurrentSkillTrainings()}" else "SKILLS",
+                                accent = if (state.activeTrainings.isNotEmpty()) XColors.Green else XColors.TextPrimary,
+                                showDot = state.activeTrainings.isNotEmpty()
                             ) {
                                 engine.setOverlay(ActiveOverlay.SKILLS)
                             }
@@ -277,15 +288,76 @@ fun SpaceHud(
                 }
             }
 
-            // === TOP-CENTER: AUTOPILOT ROUTE RIBBON, WARP/JUMP BANNER & LOCKED TARGETS ===
+            // === TOP-CENTER: AUTOPILOT ROUTE RIBBON, OFFLINE REPORT, WARP/JUMP BANNER & LOCKED TARGETS ===
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .widthIn(max = 300.dp)
+                    .widthIn(max = 320.dp)
                     .padding(top = 1.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                state.offlineSummary?.let { rep ->
+                    TacticalGlassSurface(
+                        cornerRadius = 10.dp,
+                        accentColor = if (rep.retreatedToCitadel) XColors.OrangeBright else XColors.Green,
+                        showCornerTicks = true
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "WELCOME BACK • ${formatDuration(rep.elapsedSeconds)} OFFLINE",
+                                    color = XColors.OrangeBright,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    style = TnumStyle
+                                )
+                                HudPillButton("OK", XColors.Green, XColors.BgDark) {
+                                    engine.dismissOfflineSummary()
+                                }
+                            }
+                            if (rep.minedOreM3 > 0.0) {
+                                Text(
+                                    "AFK Mined: +${rep.minedOreM3.toInt()} m³ (${rep.minedOreSummary ?: "Ore"})",
+                                    color = XColors.Green,
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    style = TnumStyle
+                                )
+                            }
+                            if (rep.ratsRepelled > 0) {
+                                Text(
+                                    "Drones repelled ${rep.ratsRepelled} belt pirates (+${formatCr(rep.ratBountiesCr)})",
+                                    color = XColors.Cyan,
+                                    fontSize = 8.5.sp,
+                                    style = TnumStyle
+                                )
+                            }
+                            if (rep.retreatedToCitadel && rep.retreatReason != null) {
+                                Text(rep.retreatReason, color = XColors.OrangeBright, fontSize = 8.sp)
+                            }
+                            if (rep.moonOreUnits > 0) {
+                                Text("Moon Extractors: +${rep.moonOreUnits} units ready", color = XColors.OrangeBright, fontSize = 8.5.sp, style = TnumStyle)
+                            }
+                            if (rep.jobsCompleted > 0) {
+                                Text("Manufacturing: ${rep.jobsCompleted} job(s) ready at Station!", color = XColors.Green, fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                            if (rep.skillsCompleted.isNotEmpty()) {
+                                Text("Skills Completed: ${rep.skillsCompleted.joinToString(", ")}", color = XColors.Cyan, fontSize = 8.5.sp)
+                            }
+                            if (rep.sovTaxCr > 0L) {
+                                Text("Sov Taxes: +${formatCr(rep.sovTaxCr)}", color = XColors.OrangeBright, fontSize = 8.5.sp, style = TnumStyle)
+                            }
+                        }
+                    }
+                }
                 if (state.autopilotRoute.isNotEmpty()) {
                     val nextSysName = GalaxyMap.systemById[state.autopilotRoute.first()]?.name ?: "Next"
                     TacticalGlassSurface(

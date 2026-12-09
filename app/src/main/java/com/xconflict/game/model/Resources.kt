@@ -137,5 +137,143 @@ enum class SkillType(
     ARMOR_OPS("Armor Repair", "Defense", "Increases max armor HP & repairer output by +8% per level.", 60L, "+8% Armor & Rep"),
     CAPACITOR("Capacitor Mgmt", "Engineering", "Increases capacitor capacity & recharge by +8% per level.", 60L, "+8% Cap & Recharge"),
     EXPLORATION("Astrometrics", "Exploration", "Improves system scan speed & stash loot value by +12% per level.", 75L, "+12% Scan & Loot"),
-    SOVEREIGNTY("Sovereignty Command", "Conquest", "Boosts Null-Sec conquest speed & tax income by +15% per level.", 180L, "+15% Sov Speed & Tax")
+    SOVEREIGNTY("Sovereignty Command", "Conquest", "Boosts Null-Sec conquest speed & tax income by +15% per level.", 180L, "+15% Sov Speed & Tax"),
+    MANUFACTURING("Industrial Production", "Industry", "Boosts crafted item sell value (+10%/lvl), speeds build time (-10%/lvl), and unlocks +1 crafting slot per level.", 90L, "+10% Profit, -10% Time, +1 Slot"),
+    NEURAL_MULTITASKING("Neural Multitasking", "Engineering", "Train multiple skills simultaneously: unlocks 1 concurrent skill slot per level (max 5 total).", 110L, "+1 Skill Slot (Max 5)")
+}
+
+data class ManufacturingRecipe(
+    val id: String,
+    val name: String,
+    val tier: Int,
+    val description: String,
+    val mineralCosts: Map<MineralType, Int> = emptyMap(),
+    val moonOreCosts: Map<MoonOreType, Int> = emptyMap(),
+    val baseDurationSeconds: Long,
+    val baseSellPrice: Long,
+    val accentHex: Long
+) {
+    fun rawMaterialValue(): Long {
+        val minVal = mineralCosts.entries.sumOf { (m, q) -> m.basePrice * q }
+        val moonVal = moonOreCosts.entries.sumOf { (m, q) -> m.basePrice * q }
+        return minVal + moonVal
+    }
+}
+
+object ManufacturingCatalog {
+    val recipes: List<ManufacturingRecipe> = listOf(
+        ManufacturingRecipe(
+            id = "thruster_conduit",
+            name = "Ion Thruster Conduit",
+            tier = 1,
+            description = "Precision plasma manifold forged from refined High-Sec minerals. Fast turnaround, ~2.1x raw value.",
+            mineralCosts = mapOf(MineralType.TRITANIUM to 600, MineralType.PYERITE to 120),
+            baseDurationSeconds = 120L,
+            baseSellPrice = 8_200L,
+            accentHex = 0xFFD4D4D8
+        ),
+        ManufacturingRecipe(
+            id = "drone_core",
+            name = "Autonomous Drone Core",
+            tier = 1,
+            description = "Compact AI flight-control core used in combat and mining drones. Great early offline earner.",
+            mineralCosts = mapOf(MineralType.TRITANIUM to 1_500, MineralType.PYERITE to 450, MineralType.MEXALLON to 90),
+            baseDurationSeconds = 240L,
+            baseSellPrice = 33_000L,
+            accentHex = 0xFF38BDF8
+        ),
+        ManufacturingRecipe(
+            id = "nanite_plate",
+            name = "Reinforced Nanite Plating",
+            tier = 2,
+            description = "Self-sealing hull armor composite sought by Low-Sec fleet outfitters.",
+            mineralCosts = mapOf(MineralType.TRITANIUM to 2_400, MineralType.PYERITE to 800, MineralType.MEXALLON to 260, MineralType.ISOGEN to 45),
+            baseDurationSeconds = 480L,
+            baseSellPrice = 78_000L,
+            accentHex = 0xFF22C55E
+        ),
+        ManufacturingRecipe(
+            id = "moon_polymer",
+            name = "Composite Moon Polymer",
+            tier = 2,
+            description = "Refined Bitumens & Mexallon reaction alloy that doubles moon-harvest profits offline.",
+            mineralCosts = mapOf(MineralType.MEXALLON to 120, MineralType.ISOGEN to 60),
+            moonOreCosts = mapOf(MoonOreType.BITUMENS to 40),
+            baseDurationSeconds = 600L,
+            baseSellPrice = 64_000L,
+            accentHex = 0xFF60A5FA
+        ),
+        ManufacturingRecipe(
+            id = "cap_flux_coil",
+            name = "Capacitor Flux Coil",
+            tier = 3,
+            description = "High-density induction coil for Cruiser and Barge powergrids.",
+            mineralCosts = mapOf(
+                MineralType.TRITANIUM to 3_200,
+                MineralType.PYERITE to 1_100,
+                MineralType.MEXALLON to 450,
+                MineralType.ISOGEN to 180,
+                MineralType.NOCXIUM to 35
+            ),
+            baseDurationSeconds = 840L,
+            baseSellPrice = 175_000L,
+            accentHex = 0xFFA855F7
+        ),
+        ManufacturingRecipe(
+            id = "warp_matrix",
+            name = "Warp Stabilizer Matrix",
+            tier = 3,
+            description = "Counter-interdiction field core built from Low-Sec ores. High margin for overnight runs.",
+            mineralCosts = mapOf(
+                MineralType.TRITANIUM to 5_500,
+                MineralType.PYERITE to 2_000,
+                MineralType.MEXALLON to 950,
+                MineralType.ISOGEN to 420,
+                MineralType.NOCXIUM to 140,
+                MineralType.ZYDRINE to 18
+            ),
+            baseDurationSeconds = 1_320L,
+            baseSellPrice = 465_000L,
+            accentHex = 0xFF14B8A6
+        ),
+        ManufacturingRecipe(
+            id = "hyper_reactor",
+            name = "Hyper-Core Reactor",
+            tier = 4,
+            description = "Capital-grade fusion assembly forged from Null-Sec Megacyte and Zydrine.",
+            mineralCosts = mapOf(
+                MineralType.TRITANIUM to 8_000,
+                MineralType.PYERITE to 3_200,
+                MineralType.MEXALLON to 1_800,
+                MineralType.ISOGEN to 900,
+                MineralType.NOCXIUM to 420,
+                MineralType.ZYDRINE to 95,
+                MineralType.MEGACYTE to 25
+            ),
+            baseDurationSeconds = 2_100L,
+            baseSellPrice = 1_320_000L,
+            accentHex = 0xFFF43F5E
+        ),
+        ManufacturingRecipe(
+            id = "quantum_nexus",
+            name = "Quantum Sovereignty Core",
+            tier = 5,
+            description = "Pinnacle Deep-Null Morphite superstructure core. Massive offline industrial payout.",
+            mineralCosts = mapOf(
+                MineralType.TRITANIUM to 12_000,
+                MineralType.PYERITE to 5_000,
+                MineralType.MEXALLON to 3_000,
+                MineralType.ISOGEN to 1_600,
+                MineralType.NOCXIUM to 800,
+                MineralType.ZYDRINE to 240,
+                MineralType.MEGACYTE to 95,
+                MineralType.MORPHITE to 18
+            ),
+            baseDurationSeconds = 3_000L,
+            baseSellPrice = 3_250_000L,
+            accentHex = 0xFFF38020
+        )
+    )
+
+    val recipeById: Map<String, ManufacturingRecipe> = recipes.associateBy { it.id }
 }

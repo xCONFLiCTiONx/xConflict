@@ -131,12 +131,36 @@ data class SkillTrainingState(
     val endsAtMs: Long
 )
 
+data class ManufacturingJob(
+    val id: String,
+    val recipeId: String,
+    val quantity: Int = 1,
+    val startedAtMs: Long = System.currentTimeMillis(),
+    val endsAtMs: Long = System.currentTimeMillis(),
+    val completed: Boolean = false
+)
+
+data class OfflineProgressSummary(
+    val elapsedSeconds: Long,
+    val minedOreM3: Double = 0.0,
+    val minedOreSummary: String? = null,
+    val ratsRepelled: Int = 0,
+    val ratBountiesCr: Long = 0L,
+    val retreatedToCitadel: Boolean = false,
+    val retreatReason: String? = null,
+    val moonOreUnits: Int = 0,
+    val jobsCompleted: Int = 0,
+    val skillsCompleted: List<String> = emptyList(),
+    val sovTaxCr: Long = 0L
+)
+
 data class WealthStats(
     val lifetimeMiningCr: Long = 0L,
     val lifetimeRattingCr: Long = 0L,
     val lifetimeMoonCr: Long = 0L,
     val lifetimeStashCr: Long = 0L,
     val lifetimeConquestCr: Long = 0L,
+    val lifetimeIndustryCr: Long = 0L,
     val sessionEarnedCr: Long = 0L,
     val sessionStartMs: Long = System.currentTimeMillis(),
     val totalOreMinedM3: Double = 0.0,
@@ -248,10 +272,16 @@ data class GameState(
 
     // Progression
     val skillLevels: Map<SkillType, Int> = SkillType.entries.associateWith { 1 },
-    val activeTraining: SkillTrainingState? = null,
+    val activeTrainings: List<SkillTrainingState> = emptyList(),
+    val manufacturingJobs: List<ManufacturingJob> = emptyList(),
     val scannedMoonIds: Set<String> = emptySet(),
     val moonExtractors: Map<String, MoonExtractorState> = emptyMap(),
     val conqueredSystems: Map<String, ConqueredSystemState> = emptyMap(),
+
+    // Offline / AFK Field Persistence
+    val afkMiningActive: Boolean = false,
+    val lastActiveAtMs: Long = 0L,
+    val offlineSummary: OfflineProgressSummary? = null,
 
     // Wealth, Logs, UI & Cloud Sync
     val wealth: WealthStats = WealthStats(),
@@ -267,6 +297,58 @@ data class GameState(
 ) {
     val activeShip: ShipDef get() = GameCatalog.shipById[activeShipId] ?: GameCatalog.ships.first()
     val currentSystem: StarSystemDef get() = GalaxyMap.systemById[currentSystemId] ?: GalaxyMap.systems.first()
+    val activeTraining: SkillTrainingState? get() = activeTrainings.firstOrNull()
+
+    fun maxConcurrentSkillTrainings(): Int =
+        (skillLevels[SkillType.NEURAL_MULTITASKING] ?: 1).coerceIn(1, 5)
+
+    fun maxManufacturingSlots(): Int =
+        (skillLevels[SkillType.MANUFACTURING] ?: 1).coerceIn(1, 5)
+
+    fun manufacturingValueMultiplier(): Double {
+        val lvl = skillLevels[SkillType.MANUFACTURING] ?: 1
+        return 1.0 + (lvl - 1) * 0.10
+    }
+
+    fun manufacturingTimeMultiplier(): Double {
+        val lvl = skillLevels[SkillType.MANUFACTURING] ?: 1
+        return (1.0 - (lvl - 1) * 0.10).coerceAtLeast(0.55)
+    }
+
+    /** Effective drone + tank defense score for holding off belt pirates while AFK mining. */
+    fun beltAfkDefensePower(): Float {
+        if (!dronesDeployed || activeShip.droneBandwidth <= 0) return 0f
+        val droneSkill = 1f + ((skillLevels[SkillType.DRONE_OPS] ?: 1) - 1) * 0.10f
+        val shieldSkill = 1f + ((skillLevels[SkillType.SHIELD_OPS] ?: 1) - 1) * 0.08f
+        val armorSkill = 1f + ((skillLevels[SkillType.ARMOR_OPS] ?: 1) - 1) * 0.08f
+        val droneDps = (26f * activeShip.droneBandwidth * droneSkill) / 2.2f
+        val repSustain = modules.sumOf { m ->
+            val d = GameCatalog.moduleById[m.moduleId]
+            when (d?.category) {
+                ModuleCategory.SHIELD_BOOSTER -> ((d.powerValue * shieldSkill) / d.cycleSeconds.coerceAtLeast(1f)).toDouble()
+                ModuleCategory.ARMOR_REPAIRER -> ((d.powerValue * armorSkill) / d.cycleSeconds.coerceAtLeast(1f)).toDouble()
+                else -> 0.0
+            }
+        }.toFloat()
+        val hullBuffer = (maxShield + maxArmor) / 260f
+        return droneDps * 1.15f + repSustain * 0.35f + hullBuffer
+    }
+
+    fun beltAfkThreatRequired(security: Double = currentSystem.security): Float {
+        val sovDef = conqueredSystems[currentSystemId]?.defenseLevel ?: 0
+        val base = when {
+            security >= 0.5 -> 20f
+            security >= 0.1 -> 55f
+            security >= -0.5 -> 130f
+            else -> 220f
+        }
+        return (base * (1f - sovDef * 0.15f)).coerceAtLeast(10f)
+    }
+
+    fun hasMiningModuleFitted(): Boolean = modules.any { m ->
+        val c = GameCatalog.moduleById[m.moduleId]?.category
+        c == ModuleCategory.MINING_LASER || c == ModuleCategory.STRIP_MINER
+    }
 
     fun oreHoldUsedM3(): Double {
         val oreM3 = oreHold.entries.sumOf { (ore, qty) -> ore.volumeM3 * qty }

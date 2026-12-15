@@ -21,7 +21,8 @@ enum class FlightMode {
     KEEP_AT_RANGE,
     ALIGNING,
     WARPING,
-    JUMPING
+    JUMPING,
+    MANUAL_FORWARD
 }
 
 enum class WarpSiteType {

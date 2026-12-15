@@ -373,6 +373,99 @@ class SaveManager(private val context: Context) : SaveStorage {
             }
         }
 
+        fun mergeStates(a: GameState, b: GameState): GameState {
+            val primary = if (b.saveUpdatedAtMs > a.saveUpdatedAtMs) b else a
+
+            val mergedSkills = SkillType.entries.associateWith { st ->
+                maxOf(a.skillLevels[st] ?: 1, b.skillLevels[st] ?: 1)
+            }
+
+            fun <K> mergeMapMax(m1: Map<K, Int>, m2: Map<K, Int>): Map<K, Int> {
+                val keys = m1.keys + m2.keys
+                return keys.associateWith { k -> maxOf(m1[k] ?: 0, m2[k] ?: 0) }.filterValues { it > 0 }
+            }
+
+            val mergedFittings = (a.shipFittings.keys + b.shipFittings.keys).associateWith { shipId ->
+                b.shipFittings[shipId] ?: a.shipFittings[shipId] ?: emptyList()
+            }
+
+            val mergedMoons = (a.moonExtractors.keys + b.moonExtractors.keys).associateWith { moonId ->
+                val exA = a.moonExtractors[moonId]
+                val exB = b.moonExtractors[moonId]
+                when {
+                    exA == null -> exB!!
+                    exB == null -> exA
+                    else -> exA.copy(
+                        level = maxOf(exA.level, exB.level),
+                        storedUnits = maxOf(exA.storedUnits, exB.storedUnits),
+                        lastTickMs = maxOf(exA.lastTickMs, exB.lastTickMs)
+                    )
+                }
+            }
+
+            val mergedConquered = (a.conqueredSystems.keys + b.conqueredSystems.keys).associateWith { sysId ->
+                val csA = a.conqueredSystems[sysId]
+                val csB = b.conqueredSystems[sysId]
+                when {
+                    csA == null -> csB!!
+                    csB == null -> csA
+                    else -> csA.copy(
+                        hasOutpost = csA.hasOutpost || csB.hasOutpost,
+                        oreUpgradeLevel = maxOf(csA.oreUpgradeLevel, csB.oreUpgradeLevel),
+                        anomalyUpgradeLevel = maxOf(csA.anomalyUpgradeLevel, csB.anomalyUpgradeLevel),
+                        defenseLevel = maxOf(csA.defenseLevel, csB.defenseLevel),
+                        lastTaxMs = maxOf(csA.lastTaxMs, csB.lastTaxMs)
+                    )
+                }
+            }
+
+            val now = System.currentTimeMillis()
+            val mergedTrainings = (a.activeTrainings + b.activeTrainings)
+                .filter { it.endsAtMs > now }
+                .distinctBy { it.skill }
+
+            val mergedJobs = (a.manufacturingJobs + b.manufacturingJobs)
+                .distinctBy { it.id }
+
+            val mergedWealth = WealthStats(
+                lifetimeMiningCr = maxOf(a.wealth.lifetimeMiningCr, b.wealth.lifetimeMiningCr),
+                lifetimeRattingCr = maxOf(a.wealth.lifetimeRattingCr, b.wealth.lifetimeRattingCr),
+                lifetimeMoonCr = maxOf(a.wealth.lifetimeMoonCr, b.wealth.lifetimeMoonCr),
+                lifetimeStashCr = maxOf(a.wealth.lifetimeStashCr, b.wealth.lifetimeStashCr),
+                lifetimeConquestCr = maxOf(a.wealth.lifetimeConquestCr, b.wealth.lifetimeConquestCr),
+                lifetimeIndustryCr = maxOf(a.wealth.lifetimeIndustryCr, b.wealth.lifetimeIndustryCr),
+                sessionEarnedCr = maxOf(a.wealth.sessionEarnedCr, b.wealth.sessionEarnedCr),
+                sessionStartMs = minOf(a.wealth.sessionStartMs, b.wealth.sessionStartMs),
+                totalOreMinedM3 = maxOf(a.wealth.totalOreMinedM3, b.wealth.totalOreMinedM3),
+                totalRatsDestroyed = maxOf(a.wealth.totalRatsDestroyed, b.wealth.totalRatsDestroyed),
+                totalStashesCracked = maxOf(a.wealth.totalStashesCracked, b.wealth.totalStashesCracked)
+            )
+
+            return primary.copy(
+                credits = maxOf(a.credits, b.credits),
+                ownedShipIds = a.ownedShipIds + b.ownedShipIds,
+                ownedModuleIds = (a.ownedModuleIds + b.ownedModuleIds).distinct(),
+                shipFittings = mergedFittings,
+                oreHold = mergeMapMax(a.oreHold, b.oreHold),
+                moonHold = mergeMapMax(a.moonHold, b.moonHold),
+                lootHold = mergeMapMax(a.lootHold, b.lootHold),
+                hangarOres = mergeMapMax(a.hangarOres, b.hangarOres),
+                hangarMinerals = mergeMapMax(a.hangarMinerals, b.hangarMinerals),
+                hangarMoonOres = mergeMapMax(a.hangarMoonOres, b.hangarMoonOres),
+                hangarLoot = mergeMapMax(a.hangarLoot, b.hangarLoot),
+                skillLevels = mergedSkills,
+                activeTrainings = mergedTrainings,
+                manufacturingJobs = mergedJobs,
+                scannedMoonIds = a.scannedMoonIds + b.scannedMoonIds,
+                moonExtractors = mergedMoons,
+                conqueredSystems = mergedConquered,
+                wealth = mergedWealth,
+                saveUpdatedAtMs = maxOf(a.saveUpdatedAtMs, b.saveUpdatedAtMs, now),
+                syncRevision = maxOf(a.syncRevision, b.syncRevision),
+                lastActiveAtMs = maxOf(a.lastActiveAtMs, b.lastActiveAtMs, now)
+            )
+        }
+
         fun computeProgressScore(state: GameState): Long {
             val shipBonus = (state.ownedShipIds.size - 1).coerceAtLeast(0) * 25_000L
             val skillBonus = state.skillLevels.values.sumOf { ((it - 1).coerceAtLeast(0)) * 5_000L }

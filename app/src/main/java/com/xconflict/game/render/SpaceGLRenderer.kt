@@ -618,7 +618,7 @@ class SpaceGLRenderer(
             for (e in state.entities) {
                 when (e.type) {
                     EntityType.ASTEROID -> {
-                        val ore = e.oreType ?: OreType.FELDSPAR
+                        val ore = e.oreType ?: OreType.VELDITE
                         val variant = abs(e.seed.toInt()) % asteroidMeshes.size
                         drawPbrMesh(
                             mesh = asteroidMeshes[variant],

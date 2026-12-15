@@ -694,10 +694,14 @@ fun SpaceHud(
                                 onResetCamera()
                             }
                             HudPillButton("Z-", XColors.CardGlass, XColors.TextMuted, XColors.BorderDark) {
-                                engine.updateSettings { it.copy(hudScale = (it.hudScale - 0.1f).coerceIn(0.75f, 1.75f)) }
+                                rendererProvider()?.let { r ->
+                                    r.targetDist = (r.targetDist + 3.0f).coerceIn(4.5f, 42.0f)
+                                }
                             }
                             HudPillButton("Z+", XColors.CardGlass, XColors.OrangeBright, XColors.BorderDark) {
-                                engine.updateSettings { it.copy(hudScale = (it.hudScale + 0.1f).coerceIn(0.75f, 1.75f)) }
+                                rendererProvider()?.let { r ->
+                                    r.targetDist = (r.targetDist - 3.0f).coerceIn(4.5f, 42.0f)
+                                }
                             }
                         }
                         TacticalGlassSurface(cornerRadius = 8.dp, topGlowAlpha = 0.25f) {
@@ -733,6 +737,7 @@ fun SpaceHud(
                 // Center: Sculpted Radial Ship Console
                 ShipStatusWheel(
                     state = state,
+                    onBurnForward = { engine.burnForward(rendererProvider()?.targetYaw) },
                     onStop = { engine.setFlightMode(FlightMode.IDLE) }
                 )
 
@@ -1071,6 +1076,7 @@ private fun NeoComItem(
 private fun ShipStatusWheel(
     state: GameState,
     modifier: Modifier = Modifier,
+    onBurnForward: () -> Unit,
     onStop: () -> Unit
 ) {
     val shieldFrac = (state.shield / state.maxShield.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -1089,15 +1095,19 @@ private fun ShipStatusWheel(
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Concentric Radial Shield / Armor / Hull Gauge + STOP Core
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clickable { onStop() },
-                contentAlignment = Alignment.Center
+            // Concentric Radial Shield / Armor / Hull Gauge + STOP Core & FWD Button
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clickable { onStop() },
+                    contentAlignment = Alignment.Center
+                ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val strokeW = 3.5.dp.toPx()
                     val rOuter = size.width * 0.5f
@@ -1172,6 +1182,33 @@ private fun ShipStatusWheel(
                     )
                 }
             }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (state.flightMode == FlightMode.MANUAL_FORWARD) XColors.OrangeTint else Color(0x80181D2B))
+                    .border(1.dp, if (state.flightMode == FlightMode.MANUAL_FORWARD) XColors.OrangeBright else Color(0x28FFFFFF), RoundedCornerShape(6.dp))
+                    .clickable { onBurnForward() }
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        Icons.Rounded.RocketLaunch,
+                        contentDescription = "Burn Forward",
+                        tint = if (state.flightMode == FlightMode.MANUAL_FORWARD) XColors.OrangeBright else XColors.TextPrimary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "FWD",
+                        color = if (state.flightMode == FlightMode.MANUAL_FORWARD) XColors.OrangeBright else XColors.TextPrimary,
+                        fontSize = 7.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.4.sp
+                    )
+                }
+            }
+        }
 
             Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
                 Row(
@@ -1377,7 +1414,7 @@ private fun LockedTargetMedallion(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            if (entity.type == EntityType.PIRATE_RAT) {
+            if (entity.type == EntityType.PIRATE_RAT || entity.type == EntityType.WARP_BUBBLE) {
                 val sh = (entity.shield / entity.maxShield.coerceAtLeast(1f)).coerceIn(0f, 1f)
                 val ar = (entity.armor / entity.maxArmor.coerceAtLeast(1f)).coerceIn(0f, 1f)
                 val hu = (entity.hull / entity.maxHull.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -1410,6 +1447,18 @@ private fun LockedTargetMedallion(
                         Text(
                             text = if (entity.scramStrength > 0) "HP $hpPct% • SCRAM" else "HP $hpPct%",
                             color = XColors.Red,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Bold,
+                            style = TnumStyle
+                        )
+                    }
+                    EntityType.WARP_BUBBLE -> {
+                        val maxHp = (entity.maxShield + entity.maxArmor + entity.maxHull).coerceAtLeast(1f)
+                        val curHp = entity.shield + entity.armor + entity.hull
+                        val hpPct = ((curHp / maxHp) * 100).toInt()
+                        Text(
+                            text = "HP $hpPct% • BUBBLE",
+                            color = XColors.BubblePink,
                             fontSize = 8.sp,
                             fontWeight = FontWeight.Bold,
                             style = TnumStyle

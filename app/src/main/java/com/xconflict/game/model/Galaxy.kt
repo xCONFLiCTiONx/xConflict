@@ -43,7 +43,7 @@ data class StarSystemDef(
 
     fun availableOres(): List<OreType> = OreType.entries.filter {
         security >= it.minSec - 0.01 && security <= it.maxSec + 0.01
-    }.ifEmpty { listOf(OreType.FELDSPAR) }
+    }.ifEmpty { listOf(OreType.VELDITE) }
 }
 
 object GalaxyMap {
@@ -128,8 +128,8 @@ object GalaxyMap {
             hasStation = true, stationName = "Cinder Freeport Citadel",
             beltCount = 4,
             moons = listOf(
-                MoonDef("cinder_m1", "Cinder II - Moon 1", MoonOreType.BITUMENS, 1.0f),
-                MoonDef("cinder_m2", "Cinder IV - Moon 3", MoonOreType.BITUMENS, 1.2f)
+                MoonDef("cinder_m1", "Cinder II - Moon 1", MoonOreType.BITUMENITE, 1.0f),
+                MoonDef("cinder_m2", "Cinder IV - Moon 3", MoonOreType.BITUMENITE, 1.2f)
             ),
             nebulaR = 0.44f, nebulaG = 0.20f, nebulaB = 0.14f,
             marketPriceMultiplier = 1.08,
@@ -142,8 +142,8 @@ object GalaxyMap {
             hasStation = true, stationName = "Rust Hollow Sanctuary",
             beltCount = 4,
             moons = listOf(
-                MoonDef("rust_m1", "Rust III - Moon 2", MoonOreType.BITUMENS, 1.25f),
-                MoonDef("rust_m2", "Rust V - Moon 1", MoonOreType.COESITE, 1.05f)
+                MoonDef("rust_m1", "Rust III - Moon 2", MoonOreType.BITUMENITE, 1.25f),
+                MoonDef("rust_m2", "Rust V - Moon 1", MoonOreType.QUARTZITE, 1.05f)
             ),
             nebulaR = 0.46f, nebulaG = 0.18f, nebulaB = 0.18f,
             marketPriceMultiplier = 1.10,
@@ -156,7 +156,7 @@ object GalaxyMap {
             hasStation = true, stationName = "Pyre Rift Freeport Citadel",
             beltCount = 5,
             moons = listOf(
-                MoonDef("pyre_m1", "Pyre I - Moon 4", MoonOreType.COESITE, 1.15f)
+                MoonDef("pyre_m1", "Pyre I - Moon 4", MoonOreType.QUARTZITE, 1.15f)
             ),
             nebulaR = 0.50f, nebulaG = 0.16f, nebulaB = 0.22f,
             marketPriceMultiplier = 1.10,
@@ -169,8 +169,8 @@ object GalaxyMap {
             hasStation = true, stationName = "Ash Basin Astrahus Sanctuary",
             beltCount = 5,
             moons = listOf(
-                MoonDef("ash_m1", "Ash II - Moon 1", MoonOreType.COESITE, 1.3f),
-                MoonDef("ash_m2", "Ash VI - Moon 2", MoonOreType.BITUMENS, 1.4f)
+                MoonDef("ash_m1", "Ash II - Moon 1", MoonOreType.QUARTZITE, 1.3f),
+                MoonDef("ash_m2", "Ash VI - Moon 2", MoonOreType.BITUMENITE, 1.4f)
             ),
             nebulaR = 0.42f, nebulaG = 0.15f, nebulaB = 0.24f,
             marketPriceMultiplier = 1.12,
@@ -183,7 +183,7 @@ object GalaxyMap {
             hasStation = true, stationName = "Slag Spire Fortizar",
             beltCount = 5,
             moons = listOf(
-                MoonDef("slag_m1", "Slag IV - Moon 1", MoonOreType.COESITE, 1.4f)
+                MoonDef("slag_m1", "Slag IV - Moon 1", MoonOreType.QUARTZITE, 1.4f)
             ),
             nebulaR = 0.48f, nebulaG = 0.14f, nebulaB = 0.20f,
             marketPriceMultiplier = 1.14,
@@ -196,7 +196,7 @@ object GalaxyMap {
             hasStation = true, stationName = "Scarlet Vein Frontier Citadel",
             beltCount = 5,
             moons = listOf(
-                MoonDef("scarlet_m1", "Scarlet V - Moon 3", MoonOreType.COESITE, 1.35f)
+                MoonDef("scarlet_m1", "Scarlet V - Moon 3", MoonOreType.QUARTZITE, 1.35f)
             ),
             nebulaR = 0.52f, nebulaG = 0.12f, nebulaB = 0.24f,
             marketPriceMultiplier = 1.14,
@@ -211,8 +211,8 @@ object GalaxyMap {
             hasStation = true, stationName = "Obsidian Gate Fortizar",
             beltCount = 5,
             moons = listOf(
-                MoonDef("obs_m1", "Obsidian II - Moon 1", MoonOreType.SYLVITE, 1.15f),
-                MoonDef("obs_m2", "Obsidian V - Moon 2", MoonOreType.SYLVITE, 1.30f)
+                MoonDef("obs_m1", "Obsidian II - Moon 1", MoonOreType.SYLVINITE, 1.15f),
+                MoonDef("obs_m2", "Obsidian V - Moon 2", MoonOreType.SYLVINITE, 1.30f)
             ),
             nebulaR = 0.28f, nebulaG = 0.14f, nebulaB = 0.42f,
             marketPriceMultiplier = 1.18,
@@ -225,8 +225,8 @@ object GalaxyMap {
             hasStation = true, stationName = "Vanguard Null Keepstar",
             beltCount = 6,
             moons = listOf(
-                MoonDef("van_m1", "Vanguard III - Moon 1", MoonOreType.SYLVITE, 1.35f),
-                MoonDef("van_m2", "Vanguard VII - Moon 4", MoonOreType.ZEOLITES, 1.10f)
+                MoonDef("van_m1", "Vanguard III - Moon 1", MoonOreType.SYLVINITE, 1.35f),
+                MoonDef("van_m2", "Vanguard VII - Moon 4", MoonOreType.ZEOLITE, 1.10f)
             ),
             nebulaR = 0.26f, nebulaG = 0.12f, nebulaB = 0.46f,
             marketPriceMultiplier = 1.20,
@@ -239,7 +239,7 @@ object GalaxyMap {
             hasStation = true, stationName = "Iron Shroud Sanctuary",
             beltCount = 6,
             moons = listOf(
-                MoonDef("iron_m1", "Shroud IV - Moon 2", MoonOreType.ZEOLITES, 1.25f)
+                MoonDef("iron_m1", "Shroud IV - Moon 2", MoonOreType.ZEOLITE, 1.25f)
             ),
             nebulaR = 0.22f, nebulaG = 0.14f, nebulaB = 0.44f,
             marketPriceMultiplier = 1.20,
@@ -252,8 +252,8 @@ object GalaxyMap {
             hasStation = true, stationName = "Dusk Reach Astrahus",
             beltCount = 6,
             moons = listOf(
-                MoonDef("dusk_m1", "Dusk II - Moon 3", MoonOreType.ZEOLITES, 1.35f),
-                MoonDef("dusk_m2", "Dusk VI - Moon 1", MoonOreType.VANADINITE, 1.05f)
+                MoonDef("dusk_m1", "Dusk II - Moon 3", MoonOreType.ZEOLITE, 1.35f),
+                MoonDef("dusk_m2", "Dusk VI - Moon 1", MoonOreType.VANADITE, 1.05f)
             ),
             nebulaR = 0.34f, nebulaG = 0.14f, nebulaB = 0.40f,
             marketPriceMultiplier = 1.22,
@@ -266,7 +266,7 @@ object GalaxyMap {
             hasStation = true, stationName = "Nyx Syndicate Citadel",
             beltCount = 6,
             moons = listOf(
-                MoonDef("nyx_m1", "Nyx V - Moon 1", MoonOreType.VANADINITE, 1.20f)
+                MoonDef("nyx_m1", "Nyx V - Moon 1", MoonOreType.VANADITE, 1.20f)
             ),
             nebulaR = 0.30f, nebulaG = 0.10f, nebulaB = 0.48f,
             marketPriceMultiplier = 1.24,
@@ -279,7 +279,7 @@ object GalaxyMap {
             hasStation = true, stationName = "Eclipse Basin Freeport Citadel",
             beltCount = 6,
             moons = listOf(
-                MoonDef("ecl_m1", "Eclipse III - Moon 2", MoonOreType.VANADINITE, 1.25f)
+                MoonDef("ecl_m1", "Eclipse III - Moon 2", MoonOreType.VANADITE, 1.25f)
             ),
             nebulaR = 0.24f, nebulaG = 0.12f, nebulaB = 0.50f,
             marketPriceMultiplier = 1.24,
@@ -294,7 +294,7 @@ object GalaxyMap {
             hasStation = true, stationName = "Kronos Deep Sanctuary",
             beltCount = 6,
             moons = listOf(
-                MoonDef("kro_m1", "Kronos IV - Moon 1", MoonOreType.VANADINITE, 1.45f),
+                MoonDef("kro_m1", "Kronos IV - Moon 1", MoonOreType.VANADITE, 1.45f),
                 MoonDef("kro_m2", "Kronos VIII - Moon 3", MoonOreType.MONAZITE, 1.05f)
             ),
             nebulaR = 0.42f, nebulaG = 0.12f, nebulaB = 0.34f,

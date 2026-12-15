@@ -707,31 +707,41 @@ class GameEngine(private val saveManager: SaveStorage) {
         val stateObj = remote.stateJson ?: return
         val parsed = SaveManager.deserializeFromJson(stateObj) ?: return
         val current = _liveState.value
-        // Preserve this device's own UI & sync settings and active overlay
-        val merged = parsed.copy(
+
+        // 1. Calculate offline progress on the remote save up to current time
+        val remoteHydrated = hydrateShipAndSystem(parsed, warpToBeltOnFreshStart = false)
+        val remoteProcessed = processOfflineProgress(remoteHydrated, isResumeFromOffline = true)
+
+        // 2. Perform smart non-destructive merge between current local state (with its local offline yield) and remote state!
+        val merged = SaveManager.mergeStates(current, remoteProcessed).copy(
             settings = current.settings,
             activeOverlay = current.activeOverlay,
-            saveUpdatedAtMs = remote.savedAtMs,
-            syncRevision = remote.revision,
+            saveUpdatedAtMs = System.currentTimeMillis(),
+            syncRevision = maxOf(remote.revision, current.syncRevision),
             lastSyncedAtMs = System.currentTimeMillis(),
             isSyncing = false,
-            syncStatusText = "Synced rev #${remote.revision}"
+            syncStatusText = "Synced rev #${maxOf(remote.revision, current.syncRevision)}"
         )
-        val hydrated = hydrateShipAndSystem(merged, warpToBeltOnFreshStart = false)
-        val processed = processOfflineProgress(hydrated).copy(
+        val finalHydrated = hydrateShipAndSystem(merged, warpToBeltOnFreshStart = false)
+        val finalState = finalHydrated.copy(
             activeOverlay = current.activeOverlay,
             logs = appendLog(
-                hydrated.logs,
-                "Loaded cloud save rev #${remote.revision} (${hydrated.currentSystem.name}).",
+                finalHydrated.logs,
+                "Cloud sync merged rev #${remote.revision} (${finalHydrated.currentSystem.name}).",
                 0xFF38BDF8
             )
         )
-        _liveState.value = processed
-        _state.value = processed
-        hasUnsavedProgress = false
+        _liveState.value = finalState
+        _state.value = finalState
+        hasUnsavedProgress = true
         lastAutoSaveMs = System.currentTimeMillis()
         initialSyncDone = true
-        saveManager.save(processed)
+        saveManager.save(finalState)
+
+        // 3. Push the merged state to server so server also stores the combined progress
+        scope.launch(Dispatchers.IO) {
+            pushCurrentSaveInternal(force = true)
+        }
     }
 
     private fun tick(dt: Float, now: Long, nowNs: Long) {
@@ -989,6 +999,12 @@ class GameEngine(private val saveManager: SaveStorage) {
                         }
                     }
                 }
+                FlightMode.MANUAL_FORWARD -> {
+                    shipSpeed = lerp(shipSpeed, maxSpeed, dt * 2.5f)
+                    val move = (shipSpeed / 100f) * dt
+                    shipX += sin(shipYaw) * move
+                    shipZ += cos(shipYaw) * move
+                }
                 else -> {
                     shipSpeed = lerp(shipSpeed, 0f, dt * 2.5f)
                 }
@@ -1040,7 +1056,7 @@ class GameEngine(private val saveManager: SaveStorage) {
                             return@map modState.copy(active = false, cycleProgress = 0f, targetEntityId = null)
                         }
                         // Continuous mining laser VFX while active
-                        val ore = modTarget.oreType ?: OreType.FELDSPAR
+                        val ore = modTarget.oreType ?: OreType.VELDITE
                         val beamId = "mine_${modState.slotIndex}"
                         beams.removeAll { it.id == beamId }
                         beams.add(
@@ -1056,8 +1072,8 @@ class GameEngine(private val saveManager: SaveStorage) {
                         )
                     }
                     ModuleCategory.TURRET, ModuleCategory.MISSILE -> {
-                        modTarget = entities.firstOrNull { it.id == selectedId && it.type == EntityType.PIRATE_RAT && it.id in lockedIds }
-                            ?: entities.firstOrNull { it.id in lockedIds && it.type == EntityType.PIRATE_RAT }
+                        modTarget = entities.firstOrNull { it.id == selectedId && (it.type == EntityType.PIRATE_RAT || it.type == EntityType.WARP_BUBBLE) && it.id in lockedIds }
+                            ?: entities.firstOrNull { it.id in lockedIds && (it.type == EntityType.PIRATE_RAT || it.type == EntityType.WARP_BUBBLE) }
                         if (modTarget == null) {
                             return@map modState.copy(active = false, cycleProgress = 0f)
                         }
@@ -1164,27 +1180,31 @@ class GameEngine(private val saveManager: SaveStorage) {
                                 )
                                 val killRes = applyDamageToRat(entities, rat.id, dmg, explosions, lockedIds)
                                 if (killRes != null) {
-                                    var earned = killRes.bountyCr
-                                    logs = appendLog(logs, "Destroyed ${killRes.name}! Bounty: +${formatCr(killRes.bountyCr)}", 0xFF22C55E)
-                                    // Site Clear Escalation Bonus when clearing the final rat of a Combat Anomaly!
-                                    if (s.currentSiteId.startsWith("anom_") && entities.none { it.type == EntityType.PIRATE_RAT }) {
-                                        val siteTier = s.warpSites.firstOrNull { it.id == s.currentSiteId }?.difficultyTier ?: 2
-                                        val clearBonus = 45_000L * siteTier * siteTier
-                                        earned += clearBonus
-                                        if (siteTier >= 3) {
-                                            val drop = if (siteTier >= 4 && Random.nextFloat() < 0.45f) LootItemType.FACTION_DATACORE else LootItemType.ANCIENT_CORE
-                                            lootHold[drop] = (lootHold[drop] ?: 0) + 1
-                                            logs = appendLog(logs, "ANOMALY CLEARED! Bonus: +${formatCr(clearBonus)} + 1x ${drop.displayName}!", 0xFFFAAD3F)
-                                        } else {
-                                            logs = appendLog(logs, "ANOMALY CLEARED! Completion Bonus: +${formatCr(clearBonus)}!", 0xFFFAAD3F)
+                                    if (killRes.type == EntityType.WARP_BUBBLE) {
+                                        logs = appendLog(logs, "Destroyed ${killRes.name}! Interdiction collapsed.", 0xFF22C55E)
+                                    } else {
+                                        var earned = killRes.bountyCr
+                                        logs = appendLog(logs, "Destroyed ${killRes.name}! Bounty: +${formatCr(killRes.bountyCr)}", 0xFF22C55E)
+                                        // Site Clear Escalation Bonus when clearing the final rat of a Combat Anomaly!
+                                        if (s.currentSiteId.startsWith("anom_") && entities.none { it.type == EntityType.PIRATE_RAT }) {
+                                            val siteTier = s.warpSites.firstOrNull { it.id == s.currentSiteId }?.difficultyTier ?: 2
+                                            val clearBonus = 45_000L * siteTier * siteTier
+                                            earned += clearBonus
+                                            if (siteTier >= 3) {
+                                                val drop = if (siteTier >= 4 && Random.nextFloat() < 0.45f) LootItemType.FACTION_DATACORE else LootItemType.ANCIENT_CORE
+                                                lootHold[drop] = (lootHold[drop] ?: 0) + 1
+                                                logs = appendLog(logs, "ANOMALY CLEARED! Bonus: +${formatCr(clearBonus)} + 1x ${drop.displayName}!", 0xFFFAAD3F)
+                                            } else {
+                                                logs = appendLog(logs, "ANOMALY CLEARED! Completion Bonus: +${formatCr(clearBonus)}!", 0xFFFAAD3F)
+                                            }
                                         }
+                                        credits += earned
+                                        wealth = wealth.copy(
+                                            lifetimeRattingCr = wealth.lifetimeRattingCr + earned,
+                                            sessionEarnedCr = wealth.sessionEarnedCr + earned,
+                                            totalRatsDestroyed = wealth.totalRatsDestroyed + 1
+                                        )
                                     }
-                                    credits += earned
-                                    wealth = wealth.copy(
-                                        lifetimeRattingCr = wealth.lifetimeRattingCr + earned,
-                                        sessionEarnedCr = wealth.sessionEarnedCr + earned,
-                                        totalRatsDestroyed = wealth.totalRatsDestroyed + 1
-                                    )
                                 }
                             }
                         }
@@ -1260,8 +1280,8 @@ class GameEngine(private val saveManager: SaveStorage) {
                 if (droneAttackTimer >= 2.2f) {
                     droneAttackTimer = 0f
                     val droneMult = 1f + ((s.skillLevels[SkillType.DRONE_OPS] ?: 1) - 1) * 0.10f
-                    val targetRat = entities.firstOrNull { it.id in lockedIds && it.type == EntityType.PIRATE_RAT }
-                        ?: if (!s.isInCitadelTether && !isCloaked) entities.firstOrNull { it.type == EntityType.PIRATE_RAT } else null
+                    val targetRat = entities.firstOrNull { it.id in lockedIds && (it.type == EntityType.PIRATE_RAT || it.type == EntityType.WARP_BUBBLE) }
+                        ?: if (!s.isInCitadelTether && !isCloaked) entities.firstOrNull { it.type == EntityType.PIRATE_RAT || it.type == EntityType.WARP_BUBBLE } else null
                     if (targetRat != null) {
                         val dmg = 26f * s.activeShip.droneBandwidth * droneMult
                         beams.add(
@@ -1274,26 +1294,30 @@ class GameEngine(private val saveManager: SaveStorage) {
                         )
                         val killRes = applyDamageToRat(entities, targetRat.id, dmg, explosions, lockedIds)
                         if (killRes != null) {
-                            var earned = killRes.bountyCr
-                            logs = appendLog(logs, "Drones destroyed ${killRes.name}! +${formatCr(killRes.bountyCr)}", 0xFF22C55E)
-                            if (s.currentSiteId.startsWith("anom_") && entities.none { it.type == EntityType.PIRATE_RAT }) {
-                                val siteTier = s.warpSites.firstOrNull { it.id == s.currentSiteId }?.difficultyTier ?: 2
-                                val clearBonus = 45_000L * siteTier * siteTier
-                                earned += clearBonus
-                                if (siteTier >= 3) {
-                                    val drop = if (siteTier >= 4 && Random.nextFloat() < 0.45f) LootItemType.FACTION_DATACORE else LootItemType.ANCIENT_CORE
-                                    lootHold[drop] = (lootHold[drop] ?: 0) + 1
-                                    logs = appendLog(logs, "ANOMALY CLEARED! Bonus: +${formatCr(clearBonus)} + 1x ${drop.displayName}!", 0xFFFAAD3F)
-                                } else {
-                                    logs = appendLog(logs, "ANOMALY CLEARED! Completion Bonus: +${formatCr(clearBonus)}!", 0xFFFAAD3F)
+                            if (killRes.type == EntityType.WARP_BUBBLE) {
+                                logs = appendLog(logs, "Drones destroyed ${killRes.name}! Interdiction collapsed.", 0xFF22C55E)
+                            } else {
+                                var earned = killRes.bountyCr
+                                logs = appendLog(logs, "Drones destroyed ${killRes.name}! +${formatCr(killRes.bountyCr)}", 0xFF22C55E)
+                                if (s.currentSiteId.startsWith("anom_") && entities.none { it.type == EntityType.PIRATE_RAT }) {
+                                    val siteTier = s.warpSites.firstOrNull { it.id == s.currentSiteId }?.difficultyTier ?: 2
+                                    val clearBonus = 45_000L * siteTier * siteTier
+                                    earned += clearBonus
+                                    if (siteTier >= 3) {
+                                        val drop = if (siteTier >= 4 && Random.nextFloat() < 0.45f) LootItemType.FACTION_DATACORE else LootItemType.ANCIENT_CORE
+                                        lootHold[drop] = (lootHold[drop] ?: 0) + 1
+                                        logs = appendLog(logs, "ANOMALY CLEARED! Bonus: +${formatCr(clearBonus)} + 1x ${drop.displayName}!", 0xFFFAAD3F)
+                                    } else {
+                                        logs = appendLog(logs, "ANOMALY CLEARED! Completion Bonus: +${formatCr(clearBonus)}!", 0xFFFAAD3F)
+                                    }
                                 }
+                                credits += earned
+                                wealth = wealth.copy(
+                                    lifetimeRattingCr = wealth.lifetimeRattingCr + earned,
+                                    sessionEarnedCr = wealth.sessionEarnedCr + earned,
+                                    totalRatsDestroyed = wealth.totalRatsDestroyed + 1
+                                )
                             }
-                            credits += earned
-                            wealth = wealth.copy(
-                                lifetimeRattingCr = wealth.lifetimeRattingCr + earned,
-                                sessionEarnedCr = wealth.sessionEarnedCr + earned,
-                                totalRatsDestroyed = wealth.totalRatsDestroyed + 1
-                            )
                         }
                     } else {
                         val lockedRock = entities.firstOrNull { it.id in lockedIds && it.type == EntityType.ASTEROID }
@@ -1612,24 +1636,29 @@ class GameEngine(private val saveManager: SaveStorage) {
         if (hu <= 0f) {
             entities.removeAt(idx)
             lockedIds.remove(rat.id)
-            explosions.add(ExplosionVfx(rat.x, rat.y, rat.z, rat.radius * 2.5f, 1.0f, 0.55f, 0.15f, 0f, 1.1f))
-            // Spawn lootable wreck with rewarding Low-Sec & Null-Sec salvage
-            val loot = mutableMapOf<LootItemType, Int>()
-            if (Random.nextFloat() < 0.78f) loot[LootItemType.SALVAGE_ALLOY] = Random.nextInt(1, 4)
-            if (rat.bountyCr >= 40_000L && Random.nextFloat() < 0.55f) loot[LootItemType.OPTICAL_CIRCUIT] = Random.nextInt(1, 3)
-            if (rat.bountyCr >= 150_000L && Random.nextFloat() < 0.42f) loot[LootItemType.ANCIENT_CORE] = 1
-            if (rat.bountyCr >= 200_000L && Random.nextFloat() < 0.35f) loot[LootItemType.FACTION_DATACORE] = 1
-            entities.add(
-                SpaceEntity(
-                    id = "wreck_${rat.id}",
-                    name = "${rat.name} Wreck",
-                    type = EntityType.WRECK,
-                    x = rat.x, y = rat.y, z = rat.z, radius = 0.8f,
-                    lootItems = loot,
-                    lootCredits = (rat.bountyCr * 0.35).toLong().coerceAtLeast(250L)
+            if (rat.type == EntityType.WARP_BUBBLE) {
+                explosions.add(ExplosionVfx(rat.x, rat.y, rat.z, rat.radius * 2.2f, 0.95f, 0.24f, 0.60f, 0f, 1.2f))
+                return rat
+            } else {
+                explosions.add(ExplosionVfx(rat.x, rat.y, rat.z, rat.radius * 2.5f, 1.0f, 0.55f, 0.15f, 0f, 1.1f))
+                // Spawn lootable wreck with rewarding Low-Sec & Null-Sec salvage
+                val loot = mutableMapOf<LootItemType, Int>()
+                if (Random.nextFloat() < 0.78f) loot[LootItemType.SALVAGE_ALLOY] = Random.nextInt(1, 4)
+                if (rat.bountyCr >= 40_000L && Random.nextFloat() < 0.55f) loot[LootItemType.OPTICAL_CIRCUIT] = Random.nextInt(1, 3)
+                if (rat.bountyCr >= 150_000L && Random.nextFloat() < 0.42f) loot[LootItemType.ANCIENT_CORE] = 1
+                if (rat.bountyCr >= 200_000L && Random.nextFloat() < 0.35f) loot[LootItemType.FACTION_DATACORE] = 1
+                entities.add(
+                    SpaceEntity(
+                        id = "wreck_${rat.id}",
+                        name = "${rat.name} Wreck",
+                        type = EntityType.WRECK,
+                        x = rat.x, y = rat.y, z = rat.z, radius = 0.8f,
+                        lootItems = loot,
+                        lootCredits = (rat.bountyCr * 0.35).toLong().coerceAtLeast(250L)
+                    )
                 )
-            )
-            return rat
+                return rat
+            }
         } else {
             entities[idx] = rat.copy(shield = sh, armor = ar, hull = hu)
             return null
@@ -1764,11 +1793,11 @@ class GameEngine(private val saveManager: SaveStorage) {
                         targetId = rock.id
                     }
                     ModuleCategory.TURRET, ModuleCategory.MISSILE -> {
-                        val rat = s.entities.firstOrNull { it.id == selected && it.type == EntityType.PIRATE_RAT }
-                            ?: s.entities.firstOrNull { it.id in locked && it.type == EntityType.PIRATE_RAT }
-                            ?: s.entities.filter { it.type == EntityType.PIRATE_RAT }.minByOrNull { hypot(it.x - s.shipX, it.z - s.shipZ) }
+                        val rat = s.entities.firstOrNull { it.id == selected && (it.type == EntityType.PIRATE_RAT || it.type == EntityType.WARP_BUBBLE) }
+                            ?: s.entities.firstOrNull { it.id in locked && (it.type == EntityType.PIRATE_RAT || it.type == EntityType.WARP_BUBBLE) }
+                            ?: s.entities.filter { it.type == EntityType.PIRATE_RAT || it.type == EntityType.WARP_BUBBLE }.minByOrNull { hypot(it.x - s.shipX, it.z - s.shipZ) }
                         if (rat == null) {
-                            return@updateAction s.copy(logs = appendLog(s.logs, "No hostile target present.", 0xFFFAAD3F))
+                            return@updateAction s.copy(logs = appendLog(s.logs, "No hostile or bubble target present.", 0xFFFAAD3F))
                         }
                         if (rat.id !in locked) locked = (locked + rat.id).takeLast(s.activeShip.maxTargets)
                         selected = rat.id
@@ -1782,6 +1811,22 @@ class GameEngine(private val saveManager: SaveStorage) {
                 if (i == slotIndex) m.copy(active = turningOn, cycleProgress = 0f, targetEntityId = targetId) else m
             }
             s.copy(modules = nextMods, lockedEntityIds = locked, selectedEntityId = selected, gateCloakRemainingSec = 0f)
+        }
+    }
+
+    fun burnForward(headingYaw: Float? = null) {
+        updateAction { s ->
+            if (s.flightMode == FlightMode.DOCKED || s.flightMode == FlightMode.WARPING || s.flightMode == FlightMode.JUMPING) {
+                return@updateAction s
+            }
+            val newYaw = headingYaw ?: s.shipYaw
+            s.copy(
+                flightMode = FlightMode.MANUAL_FORWARD,
+                shipYaw = newYaw,
+                gateCloakRemainingSec = 0f,
+                dangerAlertText = if (s.inWarpBubble) "INTERDICTION BUBBLE! Burning past perimeter..." else s.dangerAlertText,
+                logs = appendLog(s.logs, "Sub-light engines engaged -> Burning forward at ${(s.activeShip.maxSpeedMs * 3.2f).toInt()} m/s", 0xFF38BDF8)
+            )
         }
     }
 
@@ -3109,7 +3154,10 @@ class GameEngine(private val saveManager: SaveStorage) {
                                     name = "Warp Disruption Bubble",
                                     type = EntityType.WARP_BUBBLE,
                                     x = 0f, y = 0f, z = -5f, radius = bubbleRad,
-                                    bubbleRadius = bubbleRad
+                                    bubbleRadius = bubbleRad,
+                                    shield = 400f, maxShield = 400f,
+                                    armor = 400f, maxArmor = 400f,
+                                    hull = 600f, maxHull = 600f
                                 )
                             )
                             val ratCount = if (deepNull) 5 else 4

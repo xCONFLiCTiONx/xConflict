@@ -5,14 +5,14 @@ enum class MineralType(
     val basePrice: Long,
     val colorHex: Long
 ) {
-    TRITANIUM("Tritanium", 4L, 0xFFD4D4D8),
-    PYERITE("Pyerite", 12L, 0xFFF59E0B),
-    MEXALLON("Mexallon", 42L, 0xFF38BDF8),
-    ISOGEN("Isogen", 115L, 0xFF22C55E),
-    NOCXIUM("Nocxium", 380L, 0xFFA855F7),
-    ZYDRINE("Zydrine", 1_150L, 0xFF14B8A6),
-    MEGACYTE("Megacyte", 2_600L, 0xFFF43F5E),
-    MORPHITE("Morphite", 9_800L, 0xFFF38020)
+    FERRITE("Ferrite", 4L, 0xFFD4D4D8),
+    PYROCLITE("Pyroclite", 12L, 0xFFF59E0B),
+    CORUNDUM("Corundum", 42L, 0xFF38BDF8),
+    CRYOLITE("Cryolite", 115L, 0xFF22C55E),
+    NEBULITE("Nebulite", 380L, 0xFFA855F7),
+    AETHERIUM("Aetherium", 1_150L, 0xFF14B8A6),
+    ASTRALITE("Astralite", 2_600L, 0xFFF43F5E),
+    XENONITE("Xenonite", 9_800L, 0xFFF38020)
 }
 
 enum class OreType(
@@ -28,65 +28,65 @@ enum class OreType(
     val colorHex: Long,
     val refineYieldPer100: Map<MineralType, Int>
 ) {
-    FELDSPAR(
-        "Feldspar", 1, 0.1, 14L, 0.5, 1.0,
+    VELDITE(
+        "Veldite", 1, 0.1, 14L, 0.5, 1.0,
         0.85f, 0.62f, 0.32f, 0xFFD99E52,
-        mapOf(MineralType.TRITANIUM to 415)
+        mapOf(MineralType.FERRITE to 415)
     ),
-    SCORDITE(
-        "Scordite", 1, 0.15, 24L, 0.4, 1.0,
+    SCORIAM(
+        "Scoriam", 1, 0.15, 24L, 0.4, 1.0,
         0.72f, 0.48f, 0.30f, 0xFFB87A4D,
-        mapOf(MineralType.TRITANIUM to 346, MineralType.PYERITE to 173)
+        mapOf(MineralType.FERRITE to 346, MineralType.PYROCLITE to 173)
     ),
-    PYROXERES(
-        "Pyroxeres", 2, 0.3, 52L, 0.3, 0.9,
+    PYROXENE(
+        "Pyroxene", 2, 0.3, 52L, 0.3, 0.9,
         0.82f, 0.28f, 0.24f, 0xFFD1473D,
-        mapOf(MineralType.TRITANIUM to 351, MineralType.PYERITE to 25, MineralType.MEXALLON to 50, MineralType.NOCXIUM to 5)
+        mapOf(MineralType.FERRITE to 351, MineralType.PYROCLITE to 25, MineralType.CORUNDUM to 50, MineralType.NEBULITE to 5)
     ),
-    PLAGIOCLASE(
-        "Plagioclase", 2, 0.35, 64L, 0.3, 0.8,
+    PLAGIOITE(
+        "Plagioite", 2, 0.35, 64L, 0.3, 0.8,
         0.92f, 0.78f, 0.28f, 0xFFEBC747,
-        mapOf(MineralType.TRITANIUM to 107, MineralType.PYERITE to 213, MineralType.MEXALLON to 107)
+        mapOf(MineralType.FERRITE to 107, MineralType.PYROCLITE to 213, MineralType.CORUNDUM to 107)
     ),
-    KERNITE(
-        "Kernite", 3, 1.2, 230L, 0.0, 0.5,
+    KERNIFER(
+        "Kernifer", 3, 1.2, 230L, 0.0, 0.5,
         0.24f, 0.78f, 0.48f, 0xFF3DC77A,
-        mapOf(MineralType.TRITANIUM to 134, MineralType.MEXALLON to 267, MineralType.ISOGEN to 134)
+        mapOf(MineralType.FERRITE to 134, MineralType.CORUNDUM to 267, MineralType.CRYOLITE to 134)
     ),
-    JASPET(
-        "Jaspet", 3, 2.0, 460L, -0.2, 0.4,
+    JASPIRITE(
+        "Jaspirite", 3, 2.0, 460L, -0.2, 0.4,
         0.22f, 0.76f, 0.88f, 0xFF38C2E0,
-        mapOf(MineralType.MEXALLON to 350, MineralType.NOCXIUM to 75, MineralType.ZYDRINE to 8)
+        mapOf(MineralType.CORUNDUM to 350, MineralType.NEBULITE to 75, MineralType.AETHERIUM to 8)
     ),
-    HEMORPHITE(
-        "Hemorphite", 4, 3.0, 790L, -0.4, 0.3,
+    HAEMATITE(
+        "Haematite", 4, 3.0, 790L, -0.4, 0.3,
         0.86f, 0.30f, 0.68f, 0xFFDB4DAD,
-        mapOf(MineralType.ISOGEN to 240, MineralType.NOCXIUM to 120, MineralType.ZYDRINE to 15)
+        mapOf(MineralType.CRYOLITE to 240, MineralType.NEBULITE to 120, MineralType.AETHERIUM to 15)
     ),
-    HEDBERGITE(
-        "Hedbergite", 4, 3.0, 920L, -0.5, 0.2,
+    HEDBERGINE(
+        "Hedbergine", 4, 3.0, 920L, -0.5, 0.2,
         0.48f, 0.44f, 0.92f, 0xFF7A70EB,
-        mapOf(MineralType.PYERITE to 350, MineralType.ISOGEN to 200, MineralType.NOCXIUM to 140, MineralType.ZYDRINE to 22)
+        mapOf(MineralType.PYROCLITE to 350, MineralType.CRYOLITE to 200, MineralType.NEBULITE to 140, MineralType.AETHERIUM to 22)
     ),
-    SPODUMAIN(
-        "Spodumain", 5, 16.0, 3_600L, -1.0, 0.0,
+    SPODUMITE(
+        "Spodumite", 5, 16.0, 3_600L, -1.0, 0.0,
         0.68f, 0.36f, 0.94f, 0xFFAD5CF0,
-        mapOf(MineralType.TRITANIUM to 48_000, MineralType.PYERITE to 10_000, MineralType.MEXALLON to 1_800, MineralType.ISOGEN to 420)
+        mapOf(MineralType.FERRITE to 48_000, MineralType.PYROCLITE to 10_000, MineralType.CORUNDUM to 1_800, MineralType.CRYOLITE to 420)
     ),
-    BISTOT(
-        "Bistot", 5, 16.0, 5_400L, -1.0, -0.1,
+    BISTORITE(
+        "Bistorite", 5, 16.0, 5_400L, -1.0, -0.1,
         0.16f, 0.84f, 0.72f, 0xFF29D6B8,
-        mapOf(MineralType.PYERITE to 12_000, MineralType.ZYDRINE to 450, MineralType.MEGACYTE to 110)
+        mapOf(MineralType.PYROCLITE to 12_000, MineralType.AETHERIUM to 450, MineralType.ASTRALITE to 110)
     ),
-    ARKONOR(
-        "Arkonor", 6, 16.0, 7_800L, -1.0, -0.3,
+    ARKONITE(
+        "Arkonite", 6, 16.0, 7_800L, -1.0, -0.3,
         0.94f, 0.22f, 0.36f, 0xFFF0385C,
-        mapOf(MineralType.TRITANIUM to 22_000, MineralType.MEXALLON to 2_500, MineralType.MEGACYTE to 320)
+        mapOf(MineralType.FERRITE to 22_000, MineralType.CORUNDUM to 2_500, MineralType.ASTRALITE to 320)
     ),
-    MERCOXIT(
-        "Mercoxit", 7, 40.0, 26_000L, -1.0, -0.6,
+    MERCOXIUM(
+        "Mercoxium", 7, 40.0, 26_000L, -1.0, -0.6,
         0.98f, 0.48f, 0.12f, 0xFFFA7A1F,
-        mapOf(MineralType.MORPHITE to 280)
+        mapOf(MineralType.XENONITE to 280)
     )
 }
 
@@ -98,11 +98,11 @@ enum class MoonOreType(
     val maxSec: Double,
     val colorHex: Long
 ) {
-    BITUMENS("Bitumens", 420L, 1.0, 0.1, 0.4, 0xFFA1A1AA),
-    COESITE("Coesite", 760L, 1.0, 0.0, 0.3, 0xFF60A5FA),
-    SYLVITE("Sylvite", 1_450L, 1.2, -0.3, 0.0, 0xFF34D399),
-    ZEOLITES("Zeolites", 2_800L, 1.4, -0.6, -0.2, 0xFFC084FC),
-    VANADINITE("Vanadinite", 5_600L, 1.8, -0.8, -0.4, 0xFFFB7185),
+    BITUMENITE("Bitumenite", 420L, 1.0, 0.1, 0.4, 0xFFA1A1AA),
+    QUARTZITE("Quartzite", 760L, 1.0, 0.0, 0.3, 0xFF60A5FA),
+    SYLVINITE("Sylvinite", 1_450L, 1.2, -0.3, 0.0, 0xFF34D399),
+    ZEOLITE("Zeolite", 2_800L, 1.4, -0.6, -0.2, 0xFFC084FC),
+    VANADITE("Vanadite", 5_600L, 1.8, -0.8, -0.4, 0xFFFB7185),
     MONAZITE("Monazite", 12_500L, 2.0, -1.0, -0.7, 0xFFFAAD3F)
 }
 
@@ -128,7 +128,7 @@ enum class SkillType(
 ) {
     MINING("Mining", "Industry", "Increases mining laser yield by +10% per level.", 45L, "+10% Mining Yield"),
     STRIP_MINING("Strip Mining", "Industry", "Increases barge/exhumer strip miner yield by +12% per level.", 120L, "+12% Strip Yield"),
-    REPROCESSING("Reprocessing", "Industry", "Improves station ore refining efficiency by +4% per level.", 60L, "+4% Refine Efficiency"),
+    REPROCESSING("Refining Efficiency", "Industry", "Improves station ore refining efficiency by +4% per level.", 60L, "+4% Refine Efficiency"),
     ORE_COMPRESSION("Ore Hold Ops", "Industry", "Expands ship ore hold capacity by +8% per level.", 75L, "+8% Ore Hold"),
     MOON_HARVESTING("Moon Harvesting", "Industry", "Allows +1 active Moon Extractor & +12% moon yield per level.", 150L, "+1 Extractor, +12% Yield"),
     GUNNERY("Weapon Systems", "Combat", "Increases turret & missile damage by +8% per level.", 60L, "+8% Weapon DPS"),
@@ -136,7 +136,7 @@ enum class SkillType(
     SHIELD_OPS("Shield Operations", "Defense", "Increases max shield HP & booster output by +8% per level.", 60L, "+8% Shield & Boost"),
     ARMOR_OPS("Armor Repair", "Defense", "Increases max armor HP & repairer output by +8% per level.", 60L, "+8% Armor & Rep"),
     CAPACITOR("Capacitor Mgmt", "Engineering", "Increases capacitor capacity & recharge by +8% per level.", 60L, "+8% Cap & Recharge"),
-    EXPLORATION("Astrometrics", "Exploration", "Improves system scan speed & stash loot value by +12% per level.", 75L, "+12% Scan & Loot"),
+    EXPLORATION("System Scanning", "Exploration", "Improves system scan speed & stash loot value by +12% per level.", 75L, "+12% Scan & Loot"),
     SOVEREIGNTY("Sovereignty Command", "Conquest", "Boosts Low-Sec & Null-Sec conquest speed & tax income by +15% per level.", 180L, "+15% Sov Speed & Tax"),
     MANUFACTURING("Industrial Production", "Industry", "Boosts crafted item sell value (+10%/lvl), speeds build time (-10%/lvl), and unlocks +1 crafting slot per level.", 90L, "+10% Profit, -10% Time, +1 Slot"),
     NEURAL_MULTITASKING("Neural Multitasking", "Engineering", "Train multiple skills simultaneously: unlocks 1 concurrent skill slot per level (max 5 total).", 110L, "+1 Skill Slot (Max 5)")
@@ -167,7 +167,7 @@ object ManufacturingCatalog {
             name = "Ion Thruster Conduit",
             tier = 1,
             description = "Precision plasma manifold forged from refined High-Sec minerals. Fast turnaround, ~2.1x raw value.",
-            mineralCosts = mapOf(MineralType.TRITANIUM to 600, MineralType.PYERITE to 120),
+            mineralCosts = mapOf(MineralType.FERRITE to 600, MineralType.PYROCLITE to 120),
             baseDurationSeconds = 120L,
             baseSellPrice = 8_200L,
             accentHex = 0xFFD4D4D8
@@ -177,7 +177,7 @@ object ManufacturingCatalog {
             name = "Autonomous Drone Core",
             tier = 1,
             description = "Compact AI flight-control core used in combat and mining drones. Great early offline earner.",
-            mineralCosts = mapOf(MineralType.TRITANIUM to 1_500, MineralType.PYERITE to 450, MineralType.MEXALLON to 90),
+            mineralCosts = mapOf(MineralType.FERRITE to 1_500, MineralType.PYROCLITE to 450, MineralType.CORUNDUM to 90),
             baseDurationSeconds = 240L,
             baseSellPrice = 33_000L,
             accentHex = 0xFF38BDF8
@@ -187,7 +187,7 @@ object ManufacturingCatalog {
             name = "Reinforced Nanite Plating",
             tier = 2,
             description = "Self-sealing hull armor composite sought by Low-Sec fleet outfitters.",
-            mineralCosts = mapOf(MineralType.TRITANIUM to 2_400, MineralType.PYERITE to 800, MineralType.MEXALLON to 260, MineralType.ISOGEN to 45),
+            mineralCosts = mapOf(MineralType.FERRITE to 2_400, MineralType.PYROCLITE to 800, MineralType.CORUNDUM to 260, MineralType.CRYOLITE to 45),
             baseDurationSeconds = 480L,
             baseSellPrice = 78_000L,
             accentHex = 0xFF22C55E
@@ -196,9 +196,9 @@ object ManufacturingCatalog {
             id = "moon_polymer",
             name = "Composite Moon Polymer",
             tier = 2,
-            description = "Refined Bitumens & Mexallon reaction alloy that doubles moon-harvest profits offline.",
-            mineralCosts = mapOf(MineralType.MEXALLON to 120, MineralType.ISOGEN to 60),
-            moonOreCosts = mapOf(MoonOreType.BITUMENS to 40),
+            description = "Refined Bitumenite & Corundum reaction alloy that doubles moon-harvest profits offline.",
+            mineralCosts = mapOf(MineralType.CORUNDUM to 120, MineralType.CRYOLITE to 60),
+            moonOreCosts = mapOf(MoonOreType.BITUMENITE to 40),
             baseDurationSeconds = 600L,
             baseSellPrice = 64_000L,
             accentHex = 0xFF60A5FA
@@ -209,11 +209,11 @@ object ManufacturingCatalog {
             tier = 3,
             description = "High-density induction coil for Cruiser and Barge powergrids.",
             mineralCosts = mapOf(
-                MineralType.TRITANIUM to 3_200,
-                MineralType.PYERITE to 1_100,
-                MineralType.MEXALLON to 450,
-                MineralType.ISOGEN to 180,
-                MineralType.NOCXIUM to 35
+                MineralType.FERRITE to 3_200,
+                MineralType.PYROCLITE to 1_100,
+                MineralType.CORUNDUM to 450,
+                MineralType.CRYOLITE to 180,
+                MineralType.NEBULITE to 35
             ),
             baseDurationSeconds = 840L,
             baseSellPrice = 175_000L,
@@ -225,12 +225,12 @@ object ManufacturingCatalog {
             tier = 3,
             description = "Counter-interdiction field core built from Low-Sec ores. High margin for overnight runs.",
             mineralCosts = mapOf(
-                MineralType.TRITANIUM to 5_500,
-                MineralType.PYERITE to 2_000,
-                MineralType.MEXALLON to 950,
-                MineralType.ISOGEN to 420,
-                MineralType.NOCXIUM to 140,
-                MineralType.ZYDRINE to 18
+                MineralType.FERRITE to 5_500,
+                MineralType.PYROCLITE to 2_000,
+                MineralType.CORUNDUM to 950,
+                MineralType.CRYOLITE to 420,
+                MineralType.NEBULITE to 140,
+                MineralType.AETHERIUM to 18
             ),
             baseDurationSeconds = 1_320L,
             baseSellPrice = 465_000L,
@@ -240,15 +240,15 @@ object ManufacturingCatalog {
             id = "hyper_reactor",
             name = "Hyper-Core Reactor",
             tier = 4,
-            description = "Capital-grade fusion assembly forged from Null-Sec Megacyte and Zydrine.",
+            description = "Capital-grade fusion assembly forged from Null-Sec Astralite and Aetherium.",
             mineralCosts = mapOf(
-                MineralType.TRITANIUM to 8_000,
-                MineralType.PYERITE to 3_200,
-                MineralType.MEXALLON to 1_800,
-                MineralType.ISOGEN to 900,
-                MineralType.NOCXIUM to 420,
-                MineralType.ZYDRINE to 95,
-                MineralType.MEGACYTE to 25
+                MineralType.FERRITE to 8_000,
+                MineralType.PYROCLITE to 3_200,
+                MineralType.CORUNDUM to 1_800,
+                MineralType.CRYOLITE to 900,
+                MineralType.NEBULITE to 420,
+                MineralType.AETHERIUM to 95,
+                MineralType.ASTRALITE to 25
             ),
             baseDurationSeconds = 2_100L,
             baseSellPrice = 1_320_000L,
@@ -258,16 +258,16 @@ object ManufacturingCatalog {
             id = "quantum_nexus",
             name = "Quantum Sovereignty Core",
             tier = 5,
-            description = "Pinnacle Deep-Null Morphite superstructure core. Massive offline industrial payout.",
+            description = "Pinnacle Deep-Null Xenonite superstructure core. Massive offline industrial payout.",
             mineralCosts = mapOf(
-                MineralType.TRITANIUM to 12_000,
-                MineralType.PYERITE to 5_000,
-                MineralType.MEXALLON to 3_000,
-                MineralType.ISOGEN to 1_600,
-                MineralType.NOCXIUM to 800,
-                MineralType.ZYDRINE to 240,
-                MineralType.MEGACYTE to 95,
-                MineralType.MORPHITE to 18
+                MineralType.FERRITE to 12_000,
+                MineralType.PYROCLITE to 5_000,
+                MineralType.CORUNDUM to 3_000,
+                MineralType.CRYOLITE to 1_600,
+                MineralType.NEBULITE to 800,
+                MineralType.AETHERIUM to 240,
+                MineralType.ASTRALITE to 95,
+                MineralType.XENONITE to 18
             ),
             baseDurationSeconds = 3_000L,
             baseSellPrice = 3_250_000L,

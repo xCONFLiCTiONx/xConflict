@@ -3,8 +3,8 @@ package com.xconflict.game.model
 enum class ShipClass(val label: String) {
     CORVETTE("Corvette"),
     MINING_FRIGATE("Mining Frigate"),
-    MINING_BARGE("Mining Barge"),
-    EXHUMER("Exhumer"),
+    MINING_BARGE("Harvest Barge"),
+    EXHUMER("Deep Excavator"),
     FRIGATE("Combat Frigate"),
     DESTROYER("Destroyer"),
     CRUISER("Cruiser"),
@@ -215,7 +215,7 @@ object GameCatalog {
             oreHoldM3 = 1_500.0, maxTargets = 3, highSlots = 2, midSlots = 2, lowSlots = 2,
             droneBandwidth = 2, miningBonusPct = 25f, hullShapeId = 1,
             defaultModules = listOf("miner_mk1", "miner_mk1", "shield_mk1", "ab_mk1", "mlu_mk1"),
-            mineralBuildCost = mapOf(MineralType.TRITANIUM to 24_000, MineralType.PYERITE to 6_500, MineralType.MEXALLON to 1_600),
+            mineralBuildCost = mapOf(MineralType.FERRITE to 24_000, MineralType.PYROCLITE to 6_500, MineralType.CORUNDUM to 1_600),
             description = "Dedicated mining frigate with twin laser hardpoints and a 1,500 m³ ore bay.",
             alignTimeSec = 2.4f
         ),
@@ -226,7 +226,7 @@ object GameCatalog {
             oreHoldM3 = 120.0, maxTargets = 4, highSlots = 3, midSlots = 2, lowSlots = 2,
             droneBandwidth = 2, combatBonusPct = 20f, hullShapeId = 3,
             defaultModules = listOf("laser_mk1", "laser_mk1", "laser_mk1", "shield_mk1", "ab_mk1", "dmg_mk1"),
-            mineralBuildCost = mapOf(MineralType.TRITANIUM to 30_000, MineralType.PYERITE to 8_200, MineralType.MEXALLON to 2_200),
+            mineralBuildCost = mapOf(MineralType.FERRITE to 30_000, MineralType.PYROCLITE to 8_200, MineralType.CORUNDUM to 2_200),
             description = "Agile combat frigate built for High-Sec and Low-Sec pirate anomalies.",
             alignTimeSec = 2.0f
         ),
@@ -237,7 +237,7 @@ object GameCatalog {
             oreHoldM3 = 450.0, maxTargets = 4, highSlots = 2, midSlots = 3, lowSlots = 2,
             droneBandwidth = 2, scanBonusPct = 60f, hullShapeId = 6,
             defaultModules = listOf("laser_mk1", "miner_mk2", "analyzer_mk1", "ab_mk1", "shield_mk1"),
-            mineralBuildCost = mapOf(MineralType.TRITANIUM to 65_000, MineralType.PYERITE to 18_000, MineralType.MEXALLON to 6_500, MineralType.ISOGEN to 1_400),
+            mineralBuildCost = mapOf(MineralType.FERRITE to 65_000, MineralType.PYROCLITE to 18_000, MineralType.CORUNDUM to 6_500, MineralType.CRYOLITE to 1_400),
             description = "Fast covert exploration frigate. Rapid system scanning and +60% stash value.",
             alignTimeSec = 1.8f, baseWarpStability = 2
         ),
@@ -248,7 +248,7 @@ object GameCatalog {
             oreHoldM3 = 4_200.0, maxTargets = 4, highSlots = 3, midSlots = 2, lowSlots = 2,
             droneBandwidth = 2, miningBonusPct = 45f, hullShapeId = 1,
             defaultModules = listOf("miner_mk2", "miner_mk2", "miner_mk2", "shield_mk1", "cap_mk1", "mlu_mk1", "mlu_mk1"),
-            mineralBuildCost = mapOf(MineralType.TRITANIUM to 95_000, MineralType.PYERITE to 26_000, MineralType.MEXALLON to 9_000, MineralType.ISOGEN to 2_200),
+            mineralBuildCost = mapOf(MineralType.FERRITE to 95_000, MineralType.PYROCLITE to 26_000, MineralType.CORUNDUM to 9_000, MineralType.CRYOLITE to 2_200),
             description = "Upgraded tri-laser mining frigate for extended Low-Sec belt runs.",
             alignTimeSec = 2.4f
         ),
@@ -259,7 +259,7 @@ object GameCatalog {
             oreHoldM3 = 220.0, maxTargets = 5, highSlots = 4, midSlots = 2, lowSlots = 3,
             droneBandwidth = 2, combatBonusPct = 35f, hullShapeId = 3,
             defaultModules = listOf("rail_mk2", "rail_mk2", "laser_mk1", "laser_mk1", "shield_mk1", "ab_mk1", "dmg_mk1"),
-            mineralBuildCost = mapOf(MineralType.TRITANIUM to 125_000, MineralType.PYERITE to 34_000, MineralType.MEXALLON to 11_500, MineralType.ISOGEN to 2_800),
+            mineralBuildCost = mapOf(MineralType.FERRITE to 125_000, MineralType.PYROCLITE to 34_000, MineralType.CORUNDUM to 11_500, MineralType.CRYOLITE to 2_800),
             description = "Heavy gunship destroyer that shreds frigate and destroyer pirate fleets.",
             alignTimeSec = 2.8f
         ),
@@ -270,7 +270,7 @@ object GameCatalog {
             oreHoldM3 = 36_000.0, maxTargets = 2, highSlots = 1, midSlots = 3, lowSlots = 3,
             droneBandwidth = 2, hullShapeId = 7,
             defaultModules = listOf("miner_mk1", "shield_mk2", "ab_mk1", "cap_mk1"),
-            mineralBuildCost = mapOf(MineralType.TRITANIUM to 280_000, MineralType.PYERITE to 65_000, MineralType.MEXALLON to 18_000, MineralType.ISOGEN to 5_500),
+            mineralBuildCost = mapOf(MineralType.FERRITE to 280_000, MineralType.PYROCLITE to 65_000, MineralType.CORUNDUM to 18_000, MineralType.CRYOLITE to 5_500),
             description = "Massive 36,000 m³ industrial ore & moon-chunk freighter.",
             alignTimeSec = 4.8f
         ),
@@ -281,8 +281,8 @@ object GameCatalog {
             oreHoldM3 = 24_000.0, maxTargets = 4, highSlots = 2, midSlots = 2, lowSlots = 3,
             droneBandwidth = 4, miningBonusPct = 85f, hullShapeId = 2,
             defaultModules = listOf("strip_mk1", "strip_mk1", "shield_mk2", "cap_mk1", "mlu_mk1", "mlu_mk1"),
-            mineralBuildCost = mapOf(MineralType.TRITANIUM to 650_000, MineralType.PYERITE to 160_000, MineralType.MEXALLON to 48_000, MineralType.ISOGEN to 16_000, MineralType.NOCXIUM to 4_200),
-            description = "Armored Mining Barge with dual Strip Miners, 4 defense drones for Low-Sec AFK mining, and a 24,000 m³ hold.",
+            mineralBuildCost = mapOf(MineralType.FERRITE to 650_000, MineralType.PYROCLITE to 160_000, MineralType.CORUNDUM to 48_000, MineralType.CRYOLITE to 16_000, MineralType.NEBULITE to 4_200),
+            description = "Armored Harvest Barge with dual Strip Miners, 4 defense drones for Low-Sec AFK mining, and a 24,000 m³ hold.",
             alignTimeSec = 4.0f
         ),
         ShipDef(
@@ -292,19 +292,19 @@ object GameCatalog {
             oreHoldM3 = 450.0, maxTargets = 5, highSlots = 4, midSlots = 3, lowSlots = 4,
             droneBandwidth = 3, combatBonusPct = 55f, hullShapeId = 4,
             defaultModules = listOf("missile_mk2", "missile_mk2", "rail_mk2", "rail_mk2", "shield_mk2", "ab_mk1", "cap_mk1", "dmg_mk1", "dmg_mk1"),
-            mineralBuildCost = mapOf(MineralType.TRITANIUM to 820_000, MineralType.PYERITE to 210_000, MineralType.MEXALLON to 62_000, MineralType.ISOGEN to 22_000, MineralType.NOCXIUM to 6_000),
+            mineralBuildCost = mapOf(MineralType.FERRITE to 820_000, MineralType.PYROCLITE to 210_000, MineralType.CORUNDUM to 62_000, MineralType.CRYOLITE to 22_000, MineralType.NEBULITE to 6_000),
             description = "Versatile combat cruiser capable of clearing Low-Sec & early Null-Sec anomalies.",
             alignTimeSec = 3.6f
         ),
         ShipDef(
-            id = "barge_retriever", name = "Covetor-X", shipClass = ShipClass.MINING_BARGE,
+            id = "barge_retriever", name = "Vanguard Harvester", shipClass = ShipClass.MINING_BARGE,
             price = 68_000_000L, maxShield = 8_500f, maxArmor = 6_800f, maxHull = 5_800f,
             maxCap = 1_650f, capRechargeSec = 30f, maxSpeedMs = 160f, warpSpeedAu = 3.0f,
             oreHoldM3 = 52_000.0, maxTargets = 5, highSlots = 3, midSlots = 3, lowSlots = 3,
             droneBandwidth = 5, miningBonusPct = 135f, hullShapeId = 2,
             defaultModules = listOf("strip_mk1", "strip_mk1", "strip_mk1", "shield_mk2", "cap_mk1", "ab_mk1", "mlu_mk2", "mlu_mk2"),
-            mineralBuildCost = mapOf(MineralType.TRITANIUM to 1_800_000, MineralType.PYERITE to 480_000, MineralType.MEXALLON to 140_000, MineralType.ISOGEN to 52_000, MineralType.NOCXIUM to 16_000, MineralType.ZYDRINE to 3_800),
-            description = "Heavy Low/Null-Sec mining barge with triple Strip Miners, 5 combat drones, and a 52,000 m³ hold.",
+            mineralBuildCost = mapOf(MineralType.FERRITE to 1_800_000, MineralType.PYROCLITE to 480_000, MineralType.CORUNDUM to 140_000, MineralType.CRYOLITE to 52_000, MineralType.NEBULITE to 16_000, MineralType.AETHERIUM to 3_800),
+            description = "Heavy Low/Null-Sec harvest barge with triple Strip Miners, 5 combat drones, and a 52,000 m³ hold.",
             alignTimeSec = 4.2f
         ),
         ShipDef(
@@ -314,18 +314,18 @@ object GameCatalog {
             oreHoldM3 = 650.0, maxTargets = 6, highSlots = 5, midSlots = 4, lowSlots = 4,
             droneBandwidth = 5, combatBonusPct = 85f, hullShapeId = 4,
             defaultModules = listOf("missile_mk2", "missile_mk2", "missile_mk2", "rail_mk2", "rail_mk2", "shield_mk2", "cap_mk1", "entosis_mk1", "ab_mk1", "dmg_mk1", "dmg_mk1"),
-            mineralBuildCost = mapOf(MineralType.TRITANIUM to 2_400_000, MineralType.PYERITE to 620_000, MineralType.MEXALLON to 190_000, MineralType.ISOGEN to 68_000, MineralType.NOCXIUM to 22_000, MineralType.ZYDRINE to 6_200),
+            mineralBuildCost = mapOf(MineralType.FERRITE to 2_400_000, MineralType.PYROCLITE to 620_000, MineralType.CORUNDUM to 190_000, MineralType.CRYOLITE to 68_000, MineralType.NEBULITE to 22_000, MineralType.AETHERIUM to 6_200),
             description = "Frontline Null-Sec battlecruiser engineered for ratting and sovereignty conquest.",
             alignTimeSec = 4.8f
         ),
         ShipDef(
-            id = "exhumer_sovereign", name = "Sovereign Exhumer", shipClass = ShipClass.EXHUMER,
+            id = "exhumer_sovereign", name = "Sovereign Excavator", shipClass = ShipClass.EXHUMER,
             price = 380_000_000L, maxShield = 24_000f, maxArmor = 18_500f, maxHull = 15_000f,
             maxCap = 4_000f, capRechargeSec = 28f, maxSpeedMs = 150f, warpSpeedAu = 2.8f,
             oreHoldM3 = 160_000.0, maxTargets = 6, highSlots = 4, midSlots = 3, lowSlots = 4,
             droneBandwidth = 6, miningBonusPct = 240f, hullShapeId = 2,
             defaultModules = listOf("strip_mk2", "strip_mk2", "strip_mk2", "strip_mk2", "shield_mk2", "cap_mk1", "ab_mk1", "mlu_mk2", "mlu_mk2", "mlu_mk2"),
-            mineralBuildCost = mapOf(MineralType.TRITANIUM to 8_500_000, MineralType.PYERITE to 2_400_000, MineralType.MEXALLON to 720_000, MineralType.ISOGEN to 260_000, MineralType.NOCXIUM to 85_000, MineralType.ZYDRINE to 24_000, MineralType.MEGACYTE to 8_500, MineralType.MORPHITE to 1_200),
+            mineralBuildCost = mapOf(MineralType.FERRITE to 8_500_000, MineralType.PYROCLITE to 2_400_000, MineralType.CORUNDUM to 720_000, MineralType.CRYOLITE to 260_000, MineralType.NEBULITE to 85_000, MineralType.AETHERIUM to 24_000, MineralType.ASTRALITE to 8_500, MineralType.XENONITE to 1_200),
             description = "Pinnacle Deep-Null mining fortress: Quad Strip Miners, 6 heavy defense drones, and a massive 160,000 m³ ore bay.",
             alignTimeSec = 5.4f, baseWarpStability = 1
         ),
@@ -336,7 +336,7 @@ object GameCatalog {
             oreHoldM3 = 1_500.0, maxTargets = 6, highSlots = 6, midSlots = 4, lowSlots = 5,
             droneBandwidth = 6, combatBonusPct = 165f, hullShapeId = 5,
             defaultModules = listOf("tachyon_mk3", "tachyon_mk3", "tachyon_mk3", "missile_mk2", "missile_mk2", "missile_mk2", "shield_mk2", "shield_mk2", "cap_mk1", "entosis_mk1", "dmg_mk1", "dmg_mk1", "dmg_mk1"),
-            mineralBuildCost = mapOf(MineralType.TRITANIUM to 10_000_000, MineralType.PYERITE to 2_900_000, MineralType.MEXALLON to 850_000, MineralType.ISOGEN to 310_000, MineralType.NOCXIUM to 98_000, MineralType.ZYDRINE to 28_000, MineralType.MEGACYTE to 11_000, MineralType.MORPHITE to 1_500),
+            mineralBuildCost = mapOf(MineralType.FERRITE to 10_000_000, MineralType.PYROCLITE to 2_900_000, MineralType.CORUNDUM to 850_000, MineralType.CRYOLITE to 310_000, MineralType.NEBULITE to 98_000, MineralType.AETHERIUM to 28_000, MineralType.ASTRALITE to 11_000, MineralType.XENONITE to 1_500),
             description = "Sovereign-class flagship battleship built to crush Deep Null dreadnoughts, break gatecamps, and conquer sectors.",
             alignTimeSec = 5.8f, baseWarpStability = 1
         )

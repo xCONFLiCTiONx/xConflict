@@ -12,9 +12,9 @@ Mine asteroid belts, hunt pirate anomalies, scan hidden relic vaults, deploy pas
 Explore **23 star systems** across **4 regions** spanning High-Sec (`1.0` down to `0.5`), Low-Sec (`0.4` to `0.1`), Null-Sec (`0.0` to `-0.5`), and Deep Null (`-0.7` to `-1.0`):
 
 - **Aurelia Core** (*High-Sec `1.0` – `0.5`*) — Safe industrial core from *Helios Prime* (`1.0`) to border systems with `1.00x`–`1.05x` regional market prices.
-- **Cinder Reach** (*Low-Sec `0.4` – `0.1`*) — Moon-harvesting frontier (`Bitumens`, `Coesite`), higher-value ores, pirate anomalies, and gatecamps (`1.08x`–`1.14x` market rate).
+- **Cinder Reach** (*Low-Sec `0.4` – `0.1`*) — Moon-harvesting frontier (`Bitumenite`, `Quartzite`), higher-value ores, pirate anomalies, and gatecamps (`1.08x`–`1.14x` market rate).
 - **Obsidian Expanse** (*Null-Sec `0.0` – `-0.5`*) — Conquerable systems (`isConquerable` at `<= 0.0`), Interdiction Warp Bubbles, advanced ores, and lucrative moons (`1.18x`–`1.24x` market rate).
-- **Abyssal Crown** (*Deep Null `-0.7` – `-1.0`*) — `Mercoxit`, `Monazite` moons, `Abyssal Dreadnought` spawns, and peak regional payouts (`1.28x`–`1.35x`, capped at *Apex Throne* `-1.0`).
+- **Abyssal Crown** (*Deep Null `-0.7` – `-1.0`*) — `Mercoxium`, `Monazite` moons, `Abyssal Dreadnought` spawns, and peak regional payouts (`1.28x`–`1.35x`, capped at *Apex Throne* `-1.0`).
 
 ### Citadel Safe Tether & Sanctuary in Every System
 Every system contains a dockable Citadel (**Astrahus**, **Fortizar**, or **Keepstar**) guarded by friendly **Defense Sentry Turrets**:
@@ -30,10 +30,10 @@ Traveling across systems is a deliberate tactical loop rather than instant telep
 ### 13 Ships, Drones & 21 Modules
 - **Starter Readiness**: Begin undocked in *Helios Prime* flying the **Drifter Mk I** Corvette with an active **Small Shield Booster (`SHB1`)**, **3D Fresnel shield shell**, and **twin combat/mining drones** (`droneBandwidth = 2`) deployed by default.
 - **Fleet Progression (13 Ships / 11 Classes)**: Progress from the *Drifter Mk I* Corvette, *Prospector* / *Harvester Mk II* Mining Frigates, *Viper* Frigate, *Specter* Covert Explorer, *Talon* Destroyer, and *Titan Hauler* up through *Excavator* / *Covetor-X* Mining Barges, *Valkyrie* Cruiser, *Bastion* Battlecruiser, *Sovereign Exhumer*, and the *Leviathan* Battleship.
-- **Fitting & Manufacturing (21 Modules)**: Fit High, Mid, and Low slots (`Mining Lasers`, `Strip Miners`, `Pulse/Rail/Tachyon Turrets`, `Heavy Missiles`, `Shield Boosters`, `Armor Repairers`, `Afterburner`, `Microwarpdrive`, `Cap Battery`, `Relic & Data Analyzer`, `Sovereignty Entosis Link`, `Mining/Weapon Upgrades`, `Warp Core Stabilizers`). Ships can be purchased with Credits (`CR`) or built from the **8 refined minerals** (`Tritanium` through `Morphite`).
+- **Fitting & Manufacturing (21 Modules)**: Fit High, Mid, and Low slots (`Mining Lasers`, `Strip Miners`, `Pulse/Rail/Tachyon Turrets`, `Heavy Missiles`, `Shield Boosters`, `Armor Repairers`, `Afterburner`, `Microwarpdrive`, `Cap Battery`, `Relic & Data Analyzer`, `Sovereignty Entosis Link`, `Mining/Weapon Upgrades`, `Warp Core Stabilizers`). Ships can be purchased with Credits (`CR`) or built from the **8 refined minerals** (`Ferrite` through `Xenonite`).
 
 ### Economy, Exploration, Skills & Sovereignty
-- **Mining & Reprocessing**: 12 asteroid ore tiers (*Feldspar* through *Mercoxit*) plus active system scanning for hidden Relic/Data Stashes and 5 salvage/loot item types.
+- **Mining & Reprocessing**: 12 asteroid ore tiers (*Veldite* through *Mercoxit*) plus active system scanning for hidden Relic/Data Stashes and 5 salvage/loot item types.
 - **Moon Harvesting & Offline Progress**: Survey moons with the **Scan** pulse, deploy and upgrade passive **Moon Extractors**, and train **12 skills** across Industry, Combat, Defense, Engineering, Exploration, and Conquest — skill timers, moon extraction, and sovereignty taxes all advance offline.
 - **Null-Sec Sovereignty**: Clear hostile defenders at a system's Sovereignty Beacon and capture it (accelerated by an `Entosis Link`), then construct system upgrades (Sovereign Outpost, Ore Richness Array, Anomaly Hub, Defense Grid) for passive tax revenue.
 

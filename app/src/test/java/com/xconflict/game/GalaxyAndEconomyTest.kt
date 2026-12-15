@@ -55,9 +55,9 @@ class GalaxyAndEconomyTest {
         val high = GalaxyMap.systemById["helios_prime"]!!
         val low = GalaxyMap.systemById["cinder_entry"]!!
         val deepNull = GalaxyMap.systemById["apex_throne"]!!
-        assertTrue(OreType.FELDSPAR in high.availableOres())
-        assertFalse(OreType.MERCOXIT in high.availableOres())
-        assertTrue(OreType.MERCOXIT in deepNull.availableOres())
+        assertTrue(OreType.VELDITE in high.availableOres())
+        assertFalse(OreType.MERCOXIUM in high.availableOres())
+        assertTrue(OreType.MERCOXIUM in deepNull.availableOres())
         assertTrue("Expected Low-Sec systems to be conquerable", low.isConquerable)
         assertTrue(deepNull.isConquerable)
         assertFalse(high.isConquerable)
@@ -160,7 +160,7 @@ class GalaxyAndEconomyTest {
                     moonId = moonId,
                     systemId = "cinder_entry",
                     moonName = "Cinder Moon I",
-                    oreType = MoonOreType.BITUMENS,
+                    oreType = MoonOreType.BITUMENITE,
                     richness = 1.0f,
                     level = 2,
                     storedUnits = 45,
@@ -174,7 +174,7 @@ class GalaxyAndEconomyTest {
             engine.decommissionMoonExtractor(moonId)
             val after = engine.state.value
             assertTrue("Expected extractor slot freed", after.moonExtractors.isEmpty())
-            assertEquals(45, after.hangarMoonOres[MoonOreType.BITUMENS])
+            assertEquals(45, after.hangarMoonOres[MoonOreType.BITUMENITE])
             // 50% of (500k + 750k) = 625k salvage + 100k start = 725k
             assertEquals(725_000L, after.credits)
         } finally {
@@ -197,7 +197,7 @@ class GalaxyAndEconomyTest {
         storage.saved = GameState(
             credits = 0L,
             currentSystemId = "helios_prime",
-            hangarMinerals = mapOf(MineralType.TRITANIUM to 5_000, MineralType.PYERITE to 2_000),
+            hangarMinerals = mapOf(MineralType.FERRITE to 5_000, MineralType.PYROCLITE to 2_000),
             skillLevels = SkillType.entries.associateWith { if (it == SkillType.MANUFACTURING) 3 else 1 },
             manufacturingJobs = listOf(
                 ManufacturingJob(
